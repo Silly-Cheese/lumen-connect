@@ -11,8 +11,8 @@ service cloud.firestore {
   function personnelManager(){return permitted('personnel.manage');}
   function academyManager(){return permitted('academy.manage');}
   match /members/{uid}{
-   allow get: if verified() && (request.auth.uid==uid || (permitted('personnel.read') || personnelManager()));
-   allow list: if permitted('personnel.read') || personnelManager();
+   allow get: if verified() && (request.auth.uid==uid || (permitted('personnel.read') || personnelManager() || academyManager()));
+   allow list: if permitted('personnel.read') || personnelManager() || academyManager();
    allow write: if false;
   }
   match /directory/{uid}{
