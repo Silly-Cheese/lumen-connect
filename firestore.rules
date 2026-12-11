@@ -7,9 +7,12 @@ service cloud.firestore {
   function active(){return member() && profile().status == 'active';}
   function owner(){return active() && profile().roles is list && 'owner' in profile().roles;}
   function permitted(p){return active() && (owner() || (profile().permissions is list && p in profile().permissions));}
+  function learning(){return member() && profile().status in ['active','onboarding'];}
+  function personnelManager(){return permitted('personnel.manage');}
+  function academyManager(){return permitted('academy.manage');}
   match /members/{uid}{
-   allow get: if verified() && (request.auth.uid==uid || permitted('personnel.read'));
-   allow list: if permitted('personnel.read');
+   allow get: if verified() && (request.auth.uid==uid || (permitted('personnel.read') || personnelManager()));
+   allow list: if permitted('personnel.read') || personnelManager();
    allow write: if false;
   }
   match /directory/{uid}{
@@ -128,6 +131,39 @@ service cloud.firestore {
    allow create: if active() && request.resource.data.keys().hasOnly(['title','body','kind','requester','reviewer','status','createdAt','updatedAt','decisionNote']) && textOk(request.resource.data.title,180) && textOk(request.resource.data.body,16000) && request.resource.data.kind in ['document','operational','personnel','other'] && request.resource.data.requester==request.auth.uid && request.resource.data.reviewer!=request.auth.uid && activeUid(request.resource.data.reviewer) && request.resource.data.status=='pending' && request.resource.data.createdAt==request.time && request.resource.data.updatedAt==request.time && request.resource.data.decisionNote=='';
    allow update: if active() && resource.data.status=='pending' && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','decisionNote','updatedAt']) && request.resource.data.updatedAt==request.time && textOk(request.resource.data.decisionNote,8000) && ((resource.data.reviewer==request.auth.uid && authority('approvals.decide') && request.resource.data.status in ['approved','denied','returned']) || (resource.data.requester==request.auth.uid && request.resource.data.status=='withdrawn'));
    allow delete: if false;
+  }
+  function assignment(id){return get(/databases/$(database)/documents/trainingAssignments/$(id)).data;}
+  function assignmentAccess(v){return academyManager() || (learning() && v.learner==request.auth.uid);}
+  match /courses/{id}{
+   allow read: if academyManager();
+   allow create,update: if academyManager() && request.resource.data.keys().hasOnly(['title','code','description','lesson','questions','passing','status','updatedAt']) && textOk(request.resource.data.title,180) && textOk(request.resource.data.code,50) && optionalText(request.resource.data.description,4000) && textOk(request.resource.data.lesson,40000) && request.resource.data.questions is list && request.resource.data.questions.size()<=30 && request.resource.data.passing is int && request.resource.data.passing>=0 && request.resource.data.passing<=100 && request.resource.data.status in ['draft','published','archived'] && request.resource.data.updatedAt==request.time;
+   allow delete: if false;
+  }
+  match /trainingAssignments/{id}{
+   allow read: if assignmentAccess(resource.data);
+   allow create: if academyManager() && request.resource.data.keys().hasOnly(['learner','course','title','code','lesson','questions','passing','due','assignedBy','createdAt','status','completedAt','score','reviewNote','reviewedBy']) && request.resource.data.learner is string && exists(/databases/$(database)/documents/members/$(request.resource.data.learner)) && request.resource.data.course is string && request.resource.data.title==get(/databases/$(database)/documents/courses/$(request.resource.data.course)).data.title && request.resource.data.code==get(/databases/$(database)/documents/courses/$(request.resource.data.course)).data.code && request.resource.data.lesson==get(/databases/$(database)/documents/courses/$(request.resource.data.course)).data.lesson && request.resource.data.questions==get(/databases/$(database)/documents/courses/$(request.resource.data.course)).data.questions && request.resource.data.passing==get(/databases/$(database)/documents/courses/$(request.resource.data.course)).data.passing && get(/databases/$(database)/documents/courses/$(request.resource.data.course)).data.status=='published' && request.resource.data.due is timestamp && request.resource.data.assignedBy==request.auth.uid && request.resource.data.createdAt==request.time && request.resource.data.status=='assigned' && request.resource.data.completedAt==null && request.resource.data.score==0 && request.resource.data.reviewNote=='' && request.resource.data.reviewedBy=='';
+   allow update: if academyManager() && resource.data.status=='assigned' && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','completedAt','score','reviewNote','reviewedBy']) && request.resource.data.status in ['passed','failed','cancelled'] && request.resource.data.completedAt==request.time && request.resource.data.reviewedBy==request.auth.uid && request.resource.data.score is int && request.resource.data.score>=0 && request.resource.data.score<=100 && textOk(request.resource.data.reviewNote,8000) && (request.resource.data.status=='cancelled' || (exists(/databases/$(database)/documents/trainingAssignments/$(id)/submission/$(resource.data.learner)) && ((request.resource.data.status=='passed' && request.resource.data.score>=resource.data.passing) || (request.resource.data.status=='failed' && request.resource.data.score<resource.data.passing))));
+   allow delete: if false;
+   match /submission/{uid}{
+    allow read: if assignmentAccess(assignment(id));
+    allow create: if learning() && request.auth.uid==uid && assignment(id).learner==uid && assignment(id).status=='assigned' && request.resource.data.keys().hasOnly(['answers','at']) && optionalText(request.resource.data.answers,24000) && request.resource.data.at==request.time;
+    allow update,delete: if false;
+   }
+  }
+  match /personnelCases/{uid}/actions/{id}{
+   allow read: if personnelManager() || permitted('personnel.read');
+   allow write: if false;
+  }
+  match /onboarding/{uid}{
+   allow read: if personnelManager() || permitted('personnel.read') || (learning() && request.auth.uid==uid);
+   allow create,update: if personnelManager() && request.resource.data.keys().hasOnly(['instructions','requirements','updatedAt','manager']) && textOk(request.resource.data.instructions,12000) && optionalText(request.resource.data.requirements,12000) && request.resource.data.updatedAt==request.time && request.resource.data.manager==request.auth.uid;
+   allow delete: if false;
+   match /acknowledgments/{ack}{
+    allow read: if personnelManager() || permitted('personnel.read') || (learning() && request.auth.uid==uid);
+    allow create: if learning() && request.auth.uid==uid && ack=='receipt' && request.resource.data.keys().hasOnly(['at','version']) && request.resource.data.at==request.time && request.resource.data.version==get(/databases/$(database)/documents/onboarding/$(uid)).data.updatedAt;
+    allow update: if learning() && request.auth.uid==uid && ack=='receipt' && request.resource.data.keys().hasOnly(['at','version']) && request.resource.data.at==request.time && request.resource.data.version==get(/databases/$(database)/documents/onboarding/$(uid)).data.updatedAt;
+    allow delete: if false;
+   }
   }
   match /{path=**}{allow read,write: if false;}
  }
