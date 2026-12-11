@@ -32,7 +32,7 @@ service cloud.firestore {
    allow read: if permitted('audit.read');
    allow write: if false;
   }
-  function textOk(v,n){return v is string && v.size()>0 && v.size()<=n;}
+  function textOk(v,n){return v is string && v.size()>0 && v.size()<=n && v.matches('(?s).*[^\\s].*');}
   function room(id){return get(/databases/$(database)/documents/rooms/$(id)).data;}
   function roomAccess(v){return active() && (v.kind=='open' || request.auth.uid in v.members);}
   function roomPost(v){return roomAccess(v) && v.archived==false && (v.kind!='announcement' || permitted('announcements.write'));}
@@ -164,6 +164,31 @@ service cloud.firestore {
     allow update: if learning() && request.auth.uid==uid && ack=='receipt' && request.resource.data.keys().hasOnly(['at','version']) && request.resource.data.at==request.time && request.resource.data.version==get(/databases/$(database)/documents/onboarding/$(uid)).data.updatedAt;
     allow delete: if false;
    }
+  }
+  // Phase 6: native institutional records and accountability.
+  function recordAccess(v){return active() && (permitted('records.manage') || v.author==request.auth.uid || (v.status=='published' && (v.department=='' || deptAccess(v.department))));}
+  function recordValid(v){return v.keys().hasOnly(['title','reference','category','body','department','author','status','revision','createdAt','updatedAt']) && textOk(v.title,180) && textOk(v.reference,100) && v.category in ['policy','procedure','guide','memorandum','other'] && textOk(v.body,40000) && optionalText(v.department,128) && v.author is string && v.status in ['draft','published','archived'] && v.revision is int && v.revision>=1 && v.createdAt is timestamp && v.updatedAt==request.time;}
+  match /knowledgeRecords/{id}{
+   allow read: if recordAccess(resource.data);
+   allow create: if permitted('records.manage') && recordValid(request.resource.data) && request.resource.data.author==request.auth.uid && request.resource.data.createdAt==request.time && request.resource.data.revision==1 && request.resource.data.status=='draft';
+   allow update: if permitted('records.manage') && recordValid(request.resource.data) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['title','reference','category','body','department','status','updatedAt']) && ((resource.data.status=='draft' && request.resource.data.status in ['draft','published','archived']) || (resource.data.status=='published' && request.resource.data.status=='archived' && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','updatedAt'])));
+   allow delete: if false;
+  }
+  function reportAccess(v){return active() && (permitted('reports.review') || v.author==request.auth.uid || (v.department!='' && deptManage(v.department)));}
+  function reportValid(v){return v.keys().hasOnly(['title','department','period','body','author','status','reviewNote','reviewer','createdAt','updatedAt']) && textOk(v.title,180) && textOk(v.department,128) && textOk(v.period,100) && textOk(v.body,24000) && v.author is string && v.status in ['draft','submitted','accepted','returned'] && optionalText(v.reviewNote,8000) && v.reviewer is string && v.createdAt is timestamp && v.updatedAt==request.time;}
+  match /departmentReports/{id}{
+   allow read: if reportAccess(resource.data);
+   allow create: if active() && reportValid(request.resource.data) && deptManage(request.resource.data.department) && request.resource.data.author==request.auth.uid && request.resource.data.createdAt==request.time && request.resource.data.status=='draft' && request.resource.data.reviewNote=='' && request.resource.data.reviewer=='';
+   allow update: if reportValid(request.resource.data) && ((active() && resource.data.author==request.auth.uid && deptManage(resource.data.department) && resource.data.status=='draft' && request.resource.data.status in ['draft','submitted'] && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['title','period','body','status','updatedAt'])) || (permitted('reports.review') && resource.data.status=='submitted' && resource.data.author!=request.auth.uid && request.resource.data.status in ['accepted','returned'] && request.resource.data.reviewer==request.auth.uid && textOk(request.resource.data.reviewNote,8000) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','reviewNote','reviewer','updatedAt'])));
+   allow delete: if false;
+  }
+  function requirementAccess(v){return active() && (permitted('compliance.manage') || v.assignee==request.auth.uid);}
+  function requirementValid(v){return v.keys().hasOnly(['title','description','assignee','issuer','due','status','evidence','reviewNote','reviewer','createdAt','updatedAt']) && textOk(v.title,180) && textOk(v.description,12000) && v.assignee is string && v.issuer is string && v.due is timestamp && v.status in ['assigned','submitted','verified','returned','waived'] && optionalText(v.evidence,12000) && optionalText(v.reviewNote,8000) && v.reviewer is string && v.createdAt is timestamp && v.updatedAt==request.time;}
+  match /complianceRequirements/{id}{
+   allow read: if requirementAccess(resource.data);
+   allow create: if permitted('compliance.manage') && requirementValid(request.resource.data) && activeUid(request.resource.data.assignee) && request.resource.data.issuer==request.auth.uid && request.resource.data.createdAt==request.time && request.resource.data.status=='assigned' && request.resource.data.evidence=='' && request.resource.data.reviewNote=='' && request.resource.data.reviewer=='';
+   allow update: if requirementValid(request.resource.data) && ((active() && resource.data.assignee==request.auth.uid && resource.data.status in ['assigned','returned'] && request.resource.data.status=='submitted' && textOk(request.resource.data.evidence,12000) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','evidence','updatedAt'])) || (permitted('compliance.manage') && resource.data.assignee!=request.auth.uid && resource.data.status in ['assigned','submitted','returned'] && (request.resource.data.status=='waived' || (resource.data.status=='submitted' && request.resource.data.status in ['verified','returned'])) && request.resource.data.reviewer==request.auth.uid && textOk(request.resource.data.reviewNote,8000) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','reviewNote','reviewer','updatedAt'])));
+   allow delete: if false;
   }
   match /{path=**}{allow read,write: if false;}
  }
