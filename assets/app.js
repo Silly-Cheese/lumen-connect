@@ -29,7 +29,8 @@ if(m[0]==="home"){root.append(header("Your workspace","Organizational service an
 else if(m[0]==="chat"||m[0]==="activity"){disposeView=mountChat(root,member,m[0]==="activity")}
 else if(["departments","tasks","projects","calendar"].includes(m[0])){disposeView=mountOperations(root,member,m[0])}
 else if(["governance","executive","approvals"].includes(m[0])){disposeView=mountInstitution(root,member,m[0])}
-else if(["personnel","academy","onboarding"].includes(m[0])){disposeView=mountPeople(root,member,m[0])}
+else if(m[0]==="academy"){const {mountAcademy}=await import("./academy.js");if(token===viewEpoch&&member)disposeView=mountAcademy(root,member)}
+else if(["personnel","onboarding"].includes(m[0])){disposeView=mountPeople(root,member,m[0])}
 else if(m[0]==="staff-admin"){const {mountStaffAdmin}=await import("./staff-admin.js");if(token===viewEpoch&&member)disposeView=mountStaffAdmin(root,member)}
 else if(["records","reports","compliance","administration"].includes(m[0])){disposeView=mountRecords(root,member,m[0])}
 else if(m[0]==="profile"){root.append(header("My profile","Your authorized organizational identity."),dataCard([["Name",member.displayName],["Personnel number",member.staffId],["Account",auth.currentUser?.email],["Status",member.status],["Appointments",(member.positions||[]).join(", ")],["Departments",(member.departments||[]).join(", ")],["Roles",(member.roles||[]).join(", ")],["Service","Unpaid volunteer"]]));const b=el("button","Sign out");b.type="button";b.onclick=()=>signOut(auth);root.append(b)}
