@@ -14,9 +14,9 @@ async function main(){
  const ref=db.collection("members").doc(u.uid),directory=db.collection("directory").doc(u.uid);
  try{await db.runTransaction(async tx=>{const old=await tx.get(ref),prior=old.data();if(prior&&v.mode==="staff"&&prior.roles?.includes("owner"))throw Error("Cannot replace an owner with staff.");
  const roles=v.mode==="owner"?["owner"]:["staff"],staffId=prior?.staffId||"LC-"+u.uid;
- const profile={displayName:v.name.trim(),staffId,status:"active",roles,permissions:[],positions:prior?.positions||[],departments:prior?.departments||[],serviceType:"volunteer",updatedAt:FieldValue.serverTimestamp(),createdAt:prior?.createdAt||FieldValue.serverTimestamp()};
+ const profile={displayName:v.name.trim(),staffId,status:v.mode==="owner"?"active":"onboarding",roles,permissions:[],positions:prior?.positions||[],departments:prior?.departments||[],serviceType:"volunteer",updatedAt:FieldValue.serverTimestamp(),createdAt:prior?.createdAt||FieldValue.serverTimestamp()};
  if(old.exists)throw Error("Member already exists. Existing membership is not overwritten by provisioning.");
- tx.create(ref,profile);tx.set(directory,{displayName:profile.displayName,staffId,positions:profile.positions,departments:profile.departments});
+ tx.create(ref,profile);if(profile.status==="active")tx.set(directory,{displayName:profile.displayName,staffId,positions:profile.positions,departments:profile.departments});
  tx.create(db.collection("audit").doc(),{action:"provision."+v.mode,targetUid:u.uid,at:FieldValue.serverTimestamp(),source:"trusted-local-cli"});
  });}catch(e){if(created){try{await auth.deleteUser(u.uid)}catch{console.error("A new Auth account may remain without membership; inspect Firebase console.")}}throw e}
  console.log("Provisioned "+v.mode+" account: "+email+". Email verification is required before entry.");
