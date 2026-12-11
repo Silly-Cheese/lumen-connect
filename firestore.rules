@@ -92,6 +92,43 @@ service cloud.firestore {
     allow delete: if false;
    }
   }
+  // Institutional authority is explicit: technical ownership alone does not confer a vote or issuing authority.
+  function authority(p){return active() && profile().permissions is list && p in profile().permissions;}
+  function boardRead(){return authority('governance.read') || authority('governance.manage') || authority('governance.vote');}
+  function motion(id){return get(/databases/$(database)/documents/motions/$(id)).data;}
+  function motionValid(v){return v.keys().hasOnly(['title','reference','body','committee','eligible','quorum','threshold','deadline','status','creator','createdAt','updatedAt','determination']) && textOk(v.title,180) && textOk(v.reference,100) && textOk(v.body,16000) && textOk(v.committee,150) && v.eligible is list && v.eligible.size()>0 && v.eligible.size()<=100 && v.quorum is int && v.quorum>=1 && v.quorum<=v.eligible.size() && v.threshold is int && v.threshold>=1 && v.threshold<=v.eligible.size() && v.deadline is timestamp && v.status in ['draft','open','closed','withdrawn'] && v.creator is string && v.createdAt is timestamp && v.updatedAt==request.time && optionalText(v.determination,8000);}
+  match /motions/{id}{
+   allow read: if boardRead() && (resource.data.status!='draft' || authority('governance.manage'));
+   allow create: if authority('governance.manage') && motionValid(request.resource.data) && request.resource.data.creator==request.auth.uid && request.resource.data.createdAt==request.time && request.resource.data.status=='draft' && request.resource.data.determination=='';
+   allow update: if authority('governance.manage') && motionValid(request.resource.data) && ((resource.data.status=='draft' && request.resource.data.status in ['draft','open','withdrawn'] && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['title','reference','body','committee','eligible','quorum','threshold','deadline','status','updatedAt']) && (request.resource.data.status!='open' || request.resource.data.deadline>request.time)) || (resource.data.status=='open' && request.resource.data.status in ['closed','withdrawn'] && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','updatedAt','determination']) && textOk(request.resource.data.determination,8000)));
+   allow delete: if false;
+   match /votes/{uid}{
+    allow read: if boardRead() && motion(id).status!='draft';
+    allow create: if authority('governance.vote') && request.auth.uid==uid && uid in motion(id).eligible && motion(id).status=='open' && motion(id).deadline>request.time && request.resource.data.keys().hasOnly(['choice','at']) && request.resource.data.choice in ['yes','no','abstain','recused'] && request.resource.data.at==request.time;
+    allow update,delete: if false;
+   }
+  }
+  function instrument(id){return get(/databases/$(database)/documents/instruments/$(id)).data;}
+  function instrumentRead(v){return active() && (authority('executive.read') || authority('executive.issue') || (v.status!='draft' && request.auth.uid in v.recipients));}
+  function instrumentValid(v){return v.keys().hasOnly(['title','reference','kind','body','recipients','priority','effective','due','ackRequired','status','issuer','createdAt','updatedAt','reason']) && textOk(v.title,180) && textOk(v.reference,100) && v.kind in ['directive','decision','memorandum','notice','resolution'] && textOk(v.body,24000) && v.recipients is list && v.recipients.size()<=100 && v.priority in ['normal','high','urgent'] && v.effective is timestamp && v.due is timestamp && v.due>=v.effective && v.ackRequired is bool && v.status in ['draft','issued','revoked'] && v.issuer is string && v.createdAt is timestamp && v.updatedAt==request.time && optionalText(v.reason,8000);}
+  match /instruments/{id}{
+   allow read: if instrumentRead(resource.data);
+   allow create: if authority('executive.issue') && instrumentValid(request.resource.data) && request.resource.data.issuer==request.auth.uid && request.resource.data.createdAt==request.time && request.resource.data.status=='draft' && request.resource.data.reason=='';
+   allow update: if authority('executive.issue') && instrumentValid(request.resource.data) && ((resource.data.status=='draft' && resource.data.issuer==request.auth.uid && request.resource.data.status in ['draft','issued'] && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['title','reference','kind','body','recipients','priority','effective','due','ackRequired','status','updatedAt']) && (request.resource.data.status!='issued' || request.resource.data.recipients.size()>0)) || (resource.data.status=='issued' && request.resource.data.status=='revoked' && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','reason','updatedAt']) && textOk(request.resource.data.reason,8000)));
+   allow delete: if false;
+   match /receipts/{uid}{
+    allow read: if instrumentRead(instrument(id)) && (request.auth.uid==uid || authority('executive.issue'));
+    allow create: if active() && request.auth.uid==uid && uid in instrument(id).recipients && instrument(id).status=='issued' && instrument(id).ackRequired==true && request.resource.data.keys().hasOnly(['at']) && request.resource.data.at==request.time;
+    allow update,delete: if false;
+   }
+  }
+  function approvalAccess(v){return active() && (v.requester==request.auth.uid || v.reviewer==request.auth.uid || authority('approvals.read'));}
+  match /approvalRequests/{id}{
+   allow read: if approvalAccess(resource.data);
+   allow create: if active() && request.resource.data.keys().hasOnly(['title','body','kind','requester','reviewer','status','createdAt','updatedAt','decisionNote']) && textOk(request.resource.data.title,180) && textOk(request.resource.data.body,16000) && request.resource.data.kind in ['document','operational','personnel','other'] && request.resource.data.requester==request.auth.uid && request.resource.data.reviewer!=request.auth.uid && activeUid(request.resource.data.reviewer) && request.resource.data.status=='pending' && request.resource.data.createdAt==request.time && request.resource.data.updatedAt==request.time && request.resource.data.decisionNote=='';
+   allow update: if active() && resource.data.status=='pending' && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','decisionNote','updatedAt']) && request.resource.data.updatedAt==request.time && textOk(request.resource.data.decisionNote,8000) && ((resource.data.reviewer==request.auth.uid && authority('approvals.decide') && request.resource.data.status in ['approved','denied','returned']) || (resource.data.requester==request.auth.uid && request.resource.data.status=='withdrawn'));
+   allow delete: if false;
+  }
   match /{path=**}{allow read,write: if false;}
  }
 }
