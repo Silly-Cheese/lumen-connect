@@ -18,7 +18,8 @@ service cloud.firestore {
   }
   match /departments/{id}{
    allow read: if active();
-   allow write: if false;
+   allow create,update: if owner() && request.resource.data.keys().hasOnly(['name','description','lead','members','updatedAt']) && textOk(request.resource.data.name,150) && optionalText(request.resource.data.description,2000) && activeUid(request.resource.data.lead) && request.resource.data.members is list && request.resource.data.members.size()<=100 && request.resource.data.lead in request.resource.data.members && request.resource.data.updatedAt==request.time;
+   allow delete: if false;
   }
   match /positions/{id}{
    allow read: if active();
@@ -57,6 +58,39 @@ service cloud.firestore {
    allow read: if active() && request.auth.uid==uid;
    allow create,update: if active() && request.auth.uid==uid && roomAccess(room(id)) && request.resource.data.keys().hasOnly(['at']) && request.resource.data.at==request.time;
    allow delete: if false;
+  }
+  function dept(id){return get(/databases/$(database)/documents/departments/$(id)).data;}
+  function deptAccess(id){return active() && (owner() || request.auth.uid in dept(id).members || request.auth.uid==dept(id).lead);}
+  function deptManage(id){return active() && (owner() || request.auth.uid==dept(id).lead);}
+  function optionalText(v,n){return v is string && v.size()<=n;}
+  function activeUid(uid){return uid is string && exists(/databases/$(database)/documents/members/$(uid)) && get(/databases/$(database)/documents/members/$(uid)).data.status=='active';}
+  function taskState(v){return v in ['todo','doing','review','done','cancelled'];}
+  function taskAccess(v){return active() && (owner() || v.creator==request.auth.uid || v.assignee==request.auth.uid || (v.department!='' && deptAccess(v.department)));}
+  function taskManager(v){return active() && (owner() || v.creator==request.auth.uid || (v.department!='' && deptManage(v.department)));}
+  function taskValid(v){return v.keys().hasOnly(['title','description','department','project','assignee','creator','priority','status','due','progress','evidence','createdAt','updatedAt']) && textOk(v.title,180) && optionalText(v.description,12000) && optionalText(v.department,128) && optionalText(v.project,128) && v.assignee is string && v.creator is string && v.priority in ['low','normal','high','urgent'] && taskState(v.status) && v.due is timestamp && v.progress is int && v.progress>=0 && v.progress<=100 && optionalText(v.evidence,8000) && v.createdAt is timestamp && v.updatedAt==request.time && (v.status!='done' || v.progress==100);}
+  match /tasks/{id}{
+   allow read: if taskAccess(resource.data);
+   allow create: if active() && taskValid(request.resource.data) && request.resource.data.creator==request.auth.uid && request.resource.data.createdAt==request.time && request.resource.data.status=='todo' && request.resource.data.progress==0 && activeUid(request.resource.data.assignee) && ((request.resource.data.department=='' && (request.resource.data.assignee==request.auth.uid || permitted('tasks.assign'))) || (request.resource.data.department!='' && deptManage(request.resource.data.department) && request.resource.data.assignee in dept(request.resource.data.department).members)) && (request.resource.data.project=='' || (request.resource.data.department!='' && exists(/databases/$(database)/documents/departments/$(request.resource.data.department)/projects/$(request.resource.data.project))));
+   allow update: if taskValid(request.resource.data) && taskAccess(resource.data) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','progress','evidence','updatedAt']) && ((taskManager(resource.data) && resource.data.status!='cancelled') || (resource.data.assignee==request.auth.uid && resource.data.status in ['todo','doing','review'] && request.resource.data.status in ['todo','doing','review'] ));
+   allow delete: if false;
+  }
+  match /departments/{id}/projects/{pid}{
+   allow read: if deptAccess(id);
+   allow create,update: if deptManage(id) && request.resource.data.keys().hasOnly(['name','description','status','due','updatedAt']) && textOk(request.resource.data.name,180) && optionalText(request.resource.data.description,12000) && request.resource.data.status in ['planned','active','completed','archived'] && request.resource.data.due is timestamp && request.resource.data.updatedAt==request.time;
+   allow delete: if false;
+  }
+  function meetingAccess(v){return active() && (owner() || v.organizer==request.auth.uid || request.auth.uid in v.attendees || (v.department!='' && deptAccess(v.department)));}
+  function meetingValid(v){return v.keys().hasOnly(['title','agenda','department','attendees','organizer','start','end','status','minutes','updatedAt']) && textOk(v.title,180) && optionalText(v.agenda,12000) && optionalText(v.department,128) && v.attendees is list && v.attendees.size()<=50 && v.organizer is string && v.start is timestamp && v.end is timestamp && v.end>v.start && v.status in ['scheduled','completed','cancelled'] && optionalText(v.minutes,16000) && v.updatedAt==request.time;}
+  match /meetings/{id}{
+   allow read: if meetingAccess(resource.data);
+   allow create: if active() && meetingValid(request.resource.data) && request.resource.data.organizer==request.auth.uid && request.resource.data.status=='scheduled' && (request.resource.data.department=='' ? permitted('meetings.manage') : deptManage(request.resource.data.department));
+   allow update: if meetingValid(request.resource.data) && meetingAccess(resource.data) && (owner() || resource.data.organizer==request.auth.uid || (resource.data.department!='' && deptManage(resource.data.department))) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['title','agenda','start','end','status','minutes','updatedAt']);
+   allow delete: if false;
+   match /attendance/{uid}{
+    allow read: if meetingAccess(get(/databases/$(database)/documents/meetings/$(id)).data);
+    allow create,update: if active() && request.auth.uid==uid && meetingAccess(get(/databases/$(database)/documents/meetings/$(id)).data) && request.resource.data.keys().hasOnly(['response','updatedAt']) && request.resource.data.response in ['accepted','declined','tentative'] && request.resource.data.updatedAt==request.time;
+    allow delete: if false;
+   }
   }
   match /{path=**}{allow read,write: if false;}
  }
