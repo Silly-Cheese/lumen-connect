@@ -28,6 +28,36 @@ service cloud.firestore {
    allow read: if permitted('audit.read');
    allow write: if false;
   }
+  function textOk(v,n){return v is string && v.size()>0 && v.size()<=n;}
+  function room(id){return get(/databases/$(database)/documents/rooms/$(id)).data;}
+  function roomAccess(v){return active() && (v.kind=='open' || request.auth.uid in v.members);}
+  function roomPost(v){return roomAccess(v) && v.archived==false && (v.kind!='announcement' || permitted('announcements.write'));}
+  match /rooms/{id}{
+   allow read: if roomAccess(resource.data);
+   allow create: if active() && request.resource.data.keys().hasOnly(['name','kind','members','createdBy','createdAt','archived']) && textOk(request.resource.data.name,120) && request.resource.data.members is list && request.resource.data.members.size()<=50 && request.resource.data.createdBy==request.auth.uid && request.resource.data.createdAt==request.time && request.resource.data.archived==false && ((request.resource.data.kind in ['open','restricted','announcement'] && permitted('channels.manage') && request.auth.uid in request.resource.data.members) || (request.resource.data.kind=='direct' && request.resource.data.members.size()>=2 && request.auth.uid in request.resource.data.members));
+   allow update: if permitted('channels.manage') && roomAccess(resource.data) && resource.data.kind!='direct' && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name','members','archived']) && textOk(request.resource.data.name,120) && request.resource.data.members is list && request.resource.data.members.size()<=50 && request.resource.data.archived is bool;
+   allow delete: if false;
+   match /messages/{mid}{
+    allow read: if roomAccess(room(id));
+    allow create: if roomPost(room(id)) && request.resource.data.keys().hasOnly(['author','authorName','body','createdAt','replyTo','requiredAck','priority']) && request.resource.data.author==request.auth.uid && request.resource.data.authorName==profile().displayName && textOk(request.resource.data.body,8000) && request.resource.data.createdAt==request.time && request.resource.data.replyTo is string && request.resource.data.replyTo.size()<=128 && (request.resource.data.replyTo=='' || exists(/databases/$(database)/documents/rooms/$(id)/messages/$(request.resource.data.replyTo))) && request.resource.data.requiredAck is bool && request.resource.data.priority in ['normal','high'] && ((request.resource.data.requiredAck==false && request.resource.data.priority=='normal') || (room(id).kind=='announcement' && permitted('announcements.write')));
+    allow update,delete: if false;
+    match /acks/{uid}{
+     allow read: if roomAccess(room(id)) && (request.auth.uid==uid || permitted('announcements.write'));
+     allow create: if roomAccess(room(id)) && request.auth.uid==uid && get(/databases/$(database)/documents/rooms/$(id)/messages/$(mid)).data.requiredAck==true && request.resource.data.keys().hasOnly(['at']) && request.resource.data.at==request.time;
+     allow update,delete: if false;
+    }
+    match /reactions/{uid}{
+     allow read: if roomAccess(room(id));
+     allow create,update: if roomAccess(room(id)) && request.auth.uid==uid && request.resource.data.keys().hasOnly(['emoji']) && request.resource.data.emoji in ['👍','❤️','🙏','✅'];
+     allow delete: if roomAccess(room(id)) && request.auth.uid==uid;
+    }
+   }
+  }
+  match /members/{uid}/roomReads/{id}{
+   allow read: if active() && request.auth.uid==uid;
+   allow create,update: if active() && request.auth.uid==uid && roomAccess(room(id)) && request.resource.data.keys().hasOnly(['at']) && request.resource.data.at==request.time;
+   allow delete: if false;
+  }
   match /{path=**}{allow read,write: if false;}
  }
 }
