@@ -1,0 +1,1 @@
+document.addEventListener("submit",e=>{if(e.target.id==="login")e.preventDefault()},true);window.addEventListener("error",()=>{const s=document.getElementById("gate-status");if(s&&s.textContent.includes("Connecting"))s.textContent="Identity services could not load. Refresh the page or contact your administrator."},true);
