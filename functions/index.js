@@ -37,3 +37,25 @@ exports.submitKnowledgeCheck=onCall(options,async req=>{if(!req.auth?.token.emai
 exports.importAcademyCourses=onCall({...options,timeoutSeconds:120},async req=>{const actor=await academyActor(req),d=req.data||{};if(!Array.isArray(d.courses)||!d.courses.length||d.courses.length>20)bad("Import 1–20 courses per batch.");const values=d.courses.map(c=>curriculum({...c,status:d.publish===true?"published":"draft"}));if(new Set(values.map(c=>c.code.toLowerCase())).size!==values.length)bad("Duplicate course codes in batch.");if(Buffer.byteLength(JSON.stringify(values))>2000000)bad("Batch exceeds 2 MB.");const batch=db.batch();for(const v of values){const ref=db.collection("academyCourses").doc();batch.create(ref,{...v,revision:1,updatedBy:actor});batch.create(db.collection("audit").doc(),{actorUid:actor,targetUid:ref.id,action:"academy.course.import",at:stamp(),source:"trusted-callable"})}await batch.commit();return {created:values.length}});
 
 exports.submitAcademyFinal=onCall(options,async req=>{if(!req.auth?.token.email_verified)throw new HttpsError("unauthenticated","Verify email.");const uid=req.auth.uid,d=req.data||{},ref=db.doc("trainingAssignments/"+id(d.assignment));await db.runTransaction(async tx=>{const p=await tx.get(db.doc("members/"+uid)),a=await tx.get(ref),keys=await tx.get(ref.collection("private").doc("checks")),submission=await tx.get(ref.collection("submission").doc(uid));if(!["active","onboarding"].includes(p.data()?.status)||a.data()?.learner!==uid||a.data()?.status!=="assigned")throw new HttpsError("permission-denied","Assignment unavailable.");if(submission.exists)bad("Assessment already submitted.");const checks=keys.data()?.checks||[];for(let i=0;i<checks.length;i++){if(checks[i]?.required){const result=await tx.get(ref.collection("checkResults").doc(String(i)));if(!result.data()?.passed)bad("Pass required knowledge checks before submitting the final assessment.")}}if(!Array.isArray(d.answers)||d.answers.length!==(a.data().questions||[]).length||d.answers.some(x=>typeof x!=="string"||!x.trim()||x.length>800))bad("Complete all final assessment answers.");const answers=JSON.stringify(d.answers);if(answers.length>24000)bad("Answers too long.");tx.create(ref.collection("submission").doc(uid),{answers,at:stamp()})});return {ok:true}});
+
+/* A failed attempt has at most one direct successor; subsequent failures may be retried again. */
+exports.reassignFailedAcademy=onCall(options,async req=>{
+ const actor=await academyActor(req),d=req.data||{},source=db.doc("trainingAssignments/"+id(d.assignment)),due=new Date(d.due),reason=clean(d.reason,1000);
+ if(!Number.isFinite(+due)||+due<=Date.now())bad("Choose a future deadline.");
+ const target=db.collection("trainingAssignments").doc(key("retry",source.id));
+ return db.runTransaction(async tx=>{
+  const authority=(await tx.get(db.doc("members/"+actor))).data(),old=(await tx.get(source)).data(),prior=await tx.get(target);
+  if(authority?.status!=="active"||!(authority.roles?.includes("owner")||authority.permissions?.includes("academy.manage")))throw new HttpsError("permission-denied","Academy authority required.");
+  if(!old||old.status!=="failed")throw new HttpsError("failed-precondition","Only failed assignments can be reassigned.");
+  if(prior.exists)return {id:target.id,alreadyExists:true};
+  const learner=(await tx.get(db.doc("members/"+id(old.learner)))).data(),keys=await tx.get(source.collection("private").doc("checks"));
+  if(!["active","onboarding"].includes(learner?.status))throw new HttpsError("failed-precondition","Learner is not eligible for training.");
+  if(old.modules?.some(m=>m.check?.questions?.length)&&!keys.exists)throw new HttpsError("failed-precondition","Original knowledge check keys are missing; assign a published course instead.");
+  const v={learner:old.learner,course:old.course,title:old.title,code:old.code,lesson:old.lesson||"",questions:old.questions||[],passing:old.passing,due,assignedBy:actor,createdAt:stamp(),status:"assigned",completedAt:null,score:0,reviewNote:"",reviewedBy:"",retryOf:source.id,retryReason:reason,attempt:(Number.isInteger(old.attempt)?old.attempt:1)+1};
+  for(const k of ["modules","courseRevision","schedule"])if(old[k]!==undefined)v[k]=old[k];
+  tx.create(target,v);
+  if(keys.exists)tx.create(target.collection("private").doc("checks"),keys.data());
+  audit(tx,actor,old.learner,"academy.assignment.reassign",{assignment:target.id,retryOf:source.id,reason});
+  return {id:target.id,alreadyExists:false};
+ });
+});
