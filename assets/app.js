@@ -1,7 +1,7 @@
 import {mountBoard} from "./board.js";
 import {mountDashboard} from "./dashboard.js";
 import {mountRecords} from "./records.js";
-import {mountPeople} from "./people.js";
+import {mountPeople} from "./people.js?v=2.8";
 import {mountInstitution} from "./institution.js?v=2.7";
 import {mountOperations} from "./operations.js";
 import {mountChat} from "./chat.js?v=2.4";
@@ -38,7 +38,7 @@ else if(["departments","tasks","projects","calendar"].includes(m[0])){disposeVie
 else if(["governance","executive","approvals"].includes(m[0])){disposeView=mountInstitution(root,member,m[0])}
 else if(m[0]==="academy"){const {mountAcademy}=await import("./academy.js?v=2.2");if(token===viewEpoch&&member)disposeView=mountAcademy(root,member)}
 else if(["personnel","onboarding"].includes(m[0])){disposeView=mountPeople(root,member,m[0])}
-else if(m[0]==="staff-admin"){const {mountStaffAdmin}=await import("./staff-admin.js");if(token===viewEpoch&&member)disposeView=mountStaffAdmin(root,member)}
+else if(m[0]==="staff-admin"){const {mountStaffAdmin}=await import("./staff-admin.js?v=2.8");if(token===viewEpoch&&member)disposeView=mountStaffAdmin(root,member)}
 else if(["records","reports","compliance","administration"].includes(m[0])){disposeView=mountRecords(root,member,m[0])}
 else if(m[0]==="profile"){root.append(header("My profile","Your authorized organizational identity."),dataCard([["Name",member.displayName],["Personnel number",member.staffId],["Account",auth.currentUser?.email],["Status",member.status],["Appointments",(member.positions||[]).join(", ")],["Departments",(member.departments||[]).join(", ")],["Roles",(member.roles||[]).join(", ")],["Service","Unpaid volunteer"]]));const b=el("button","Sign out");b.type="button";b.onclick=()=>signOut(auth);root.append(b)}
 else if(m[0]==="directory"||m[0]==="departments"||m[0]==="personnel"){root.append(header(m[1],m[0]==="directory"?"Search active organizational directory entries.":m[0]==="departments"?"Registered organizational departments.":"Authorized personnel records."));const rows=await records(m[0]==="personnel"?"members":m[0],token);if(!rows)return;filterList(root,rows,r=>[String(r.displayName||r.name||r.id),m[0]==="departments"?String(r.description||"Organizational unit"):String([r.staffId,...(r.positions||[]),...(r.departments||[]),m[0]==="personnel"?r.status:""].filter(Boolean).join(" · "))])}
