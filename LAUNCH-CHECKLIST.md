@@ -1,7 +1,7 @@
 # Lumen Connect launch checklist
 Do not use real confidential organizational information until access-control testing passes.
 - Configure Email/Password Auth, Firestore and authorized GitHub Pages domain in lumen-connect-fffb6. Disable unrestricted Auth signup if provider configuration supports it; membership rules remain mandatory.
-- Run source checks and deploy rules and indexes. Confirm all three Firebase SDK CDN modules load.
+- Run source checks, emulator authorization tests, then deploy rules, indexes and Functions. Confirm all three Firebase SDK CDN modules load.
 - Provision one owner, verify email, and grant only actual institutional authority using scripts/authority.cjs. Provision separate test accounts for unrelated staff, department lead/member, voter, reviewer and onboarding learner.
 - Verify unauthenticated and nonmember reads/writes are denied. Verify onboarding users cannot access chat, tasks or governance.
 - Verify private room isolation, sender integrity, single ballot, deadline enforcement, frozen motion, recipient-scoped instruments and no self-approval.
@@ -11,4 +11,14 @@ Do not use real confidential organizational information until access-control tes
 - Review actual bylaws and operational authority separately. Recorded motion tally is not legally certified automatically.
 - Test mobile navigation, modal keyboard access, sign-out, reconnect, pagination, errors and two concurrent clients.
 - Establish retention and incident response policies. No sensitive records in GitHub; do not enable attachments.
-- Review Firestore usage and quotas; no background push delivery or Functions deployed.
+- Review Firestore usage and quotas; no background push delivery. Verify callable Functions and scheduled Academy jobs are deployed and working.
+
+## Connect 2.0 final release gates
+- Verify the cumulative release against main; retain existing production records and back up Firestore using authorized project tooling before deployment.
+- Verify owner, ordinary staff, onboarding, suspended, unrelated room member, governance voter, executive issuer, Academy manager and grade-only accounts separately.
+- Verify a grade-only account cannot self-grade, cancel assignments, edit courses or read private answer keys. Active owners may grade their own submitted assessment with reviewer identity recorded; cannot self-cancel through this exception.
+- Verify the Board register is append-only and explicitly authorized; it never grants an office or voting rights.
+- Test navigation search, mobile drawer, room switching while sending, draft clearing, linked project selection, receipt tracking, report replacement drafts and stale permission edits.
+- Verify bounded result notices, rejected writes, failed queries and reconnect behavior. Inspect browser console on each route.
+- Confirm Functions billing, scheduler and required indexes; deploy from the reviewed release using scripts/deploy.ps1.
+- Release only after emulator and authenticated staging checks pass. Static source checks are not production certification. If a gate fails, stop deployment and preserve evidence; restore reviewed prior rules/code if necessary without deleting organizational data.
