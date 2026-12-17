@@ -4,7 +4,7 @@ const {getAuth}=require("firebase-admin/auth");
 const {getFirestore,FieldValue}=require("firebase-admin/firestore");
 initializeApp();
 const db=getFirestore(),auth=getAuth(),stamp=()=>FieldValue.serverTimestamp();
-const permissions=["governance.read","governance.manage","governance.vote","executive.read","executive.issue","approvals.read","approvals.decide","channels.manage","announcements.write","tasks.assign","meetings.manage","personnel.read","personnel.manage","academy.manage","records.manage","reports.review","compliance.manage","audit.read"];
+const permissions=["governance.read","governance.manage","governance.vote","executive.read","executive.issue","approvals.read","approvals.decide","channels.manage","announcements.write","tasks.assign","meetings.manage","personnel.read","personnel.manage","academy.manage","academy.grade","records.manage","reports.review","compliance.manage","audit.read"];
 const bad=m=>{throw new HttpsError("invalid-argument",m)};
 const options={region:"us-central1",maxInstances:2,timeoutSeconds:60};
 async function owner(req){if(!req.auth?.token.email_verified)throw new HttpsError("unauthenticated","Verified account required.");const s=await db.doc("members/"+req.auth.uid).get();if(s.data()?.status!=="active"||!s.data()?.roles?.includes("owner"))throw new HttpsError("permission-denied","Active owner required.");return req.auth.uid}
