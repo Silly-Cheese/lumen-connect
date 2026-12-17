@@ -194,6 +194,12 @@ service cloud.firestore {
    allow update: if requirementValid(request.resource.data) && ((active() && resource.data.assignee==request.auth.uid && resource.data.status in ['assigned','returned'] && request.resource.data.status=='submitted' && textOk(request.resource.data.evidence,12000) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','evidence','updatedAt'])) || (permitted('compliance.manage') && resource.data.assignee!=request.auth.uid && resource.data.status in ['assigned','submitted','returned'] && (request.resource.data.status=='waived' || (resource.data.status=='submitted' && request.resource.data.status in ['verified','returned'])) && request.resource.data.reviewer==request.auth.uid && textOk(request.resource.data.reviewNote,8000) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','reviewNote','reviewer','updatedAt'])));
    allow delete: if false;
   }
+  // Administrative evidence only; does not grant authority or alter a ballot.
+  match /boardRegister/{id}{
+   allow read: if boardRead();
+   allow create: if authority('governance.manage') && request.resource.data.keys().hasOnly(['kind','title','subject','office','effective','termEnd','reference','authority','note','recordedBy','createdAt']) && request.resource.data.kind in ['appointment','reelection','office','separation','agreement','orientation','meeting','resolution','nomination','correction'] && textOk(request.resource.data.title,180) && textOk(request.resource.data.subject,180) && optionalText(request.resource.data.office,180) && request.resource.data.effective is string && request.resource.data.effective.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}') && request.resource.data.termEnd is string && (request.resource.data.termEnd=='' || request.resource.data.termEnd.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}')) && textOk(request.resource.data.reference,250) && textOk(request.resource.data.authority,500) && textOk(request.resource.data.note,8000) && request.resource.data.recordedBy==request.auth.uid && request.resource.data.createdAt==request.time;
+   allow update,delete: if false;
+  }
   match /{path=**}{allow read,write: if false;}
  }
 }
