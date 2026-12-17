@@ -36,7 +36,7 @@ else if(m[0]==="notifications"){root.append(header("Action center","Review outst
 else if(m[0]==="chat"||m[0]==="activity"){disposeView=mountChat(root,member,m[0]==="activity")}
 else if(["departments","tasks","projects","calendar"].includes(m[0])){disposeView=mountOperations(root,member,m[0])}
 else if(["governance","executive","approvals"].includes(m[0])){disposeView=mountInstitution(root,member,m[0])}
-else if(m[0]==="academy"){const {mountAcademy}=await import("./academy.js?v=4.1");if(token===viewEpoch&&member)disposeView=mountAcademy(root,member)}
+else if(m[0]==="academy"){const {mountAcademy}=await import("./academy.js?v=4.2");if(token===viewEpoch&&member)disposeView=mountAcademy(root,member)}
 else if(["personnel","onboarding"].includes(m[0])){disposeView=mountPeople(root,member,m[0])}
 else if(m[0]==="staff-admin"){const {mountStaffAdmin}=await import("./staff-admin.js?v=4.0");if(token===viewEpoch&&member)disposeView=mountStaffAdmin(root,member)}
 else if(["records","reports","compliance","administration"].includes(m[0])){disposeView=mountRecords(root,member,m[0])}
