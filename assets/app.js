@@ -1,6 +1,6 @@
 import {mountBoard} from "./board.js";
 import {mountDashboard} from "./dashboard.js";
-import {mountRecords} from "./records.js";
+import {mountRecords} from "./records.js?v=3.1";
 import {mountPeople} from "./people.js?v=2.8";
 import {mountInstitution} from "./institution.js?v=2.7";
 import {mountOperations} from "./operations.js?v=3.0";
