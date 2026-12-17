@@ -2,7 +2,7 @@ import {mountRecords} from "./records.js";
 import {mountPeople} from "./people.js";
 import {mountInstitution} from "./institution.js";
 import {mountOperations} from "./operations.js";
-import {mountChat} from "./chat.js";
+import {mountChat} from "./chat.js?v=2.4";
 import {auth,db,signInWithEmailAndPassword,signOut,onAuthStateChanged,sendPasswordResetEmail,sendEmailVerification,browserSessionPersistence,setPersistence,doc,getDocs,collection,onSnapshot,limit} from "./firebase.js";
 const $=id=>document.getElementById(id),el=(tag,text,cls)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n};
 const modules=[
