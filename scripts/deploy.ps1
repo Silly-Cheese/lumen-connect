@@ -6,9 +6,12 @@ if ($LASTEXITCODE -ne 0) { throw "Source validation failed." }
 if (-not (Get-Command firebase.cmd -ErrorAction SilentlyContinue)) { throw "Install Firebase CLI: npm.cmd install -g firebase-tools" }
 firebase.cmd login
 if ($LASTEXITCODE -ne 0) { throw "Firebase login failed." }
-Write-Host "This deploys Firestore rules and indexes to lumen-connect-fffb6."
+Write-Host "Deploying rules, indexes and Functions to lumen-connect-fffb6 requires an authorized account and appropriate billing."
+Write-Host "Complete emulator and staging checks in LAUNCH-CHECKLIST.md before proceeding."
 if ((Read-Host "Type DEPLOY to confirm") -ne "DEPLOY") { throw "Deployment cancelled." }
-firebase.cmd deploy --only "firestore:rules,firestore:indexes" --project lumen-connect-fffb6
-if ($LASTEXITCODE -ne 0) { throw "Firebase deployment failed." }
+npm.cmd --prefix functions install
+if ($LASTEXITCODE -ne 0) { throw "Function dependency installation failed." }
+firebase.cmd deploy --only "firestore:rules,firestore:indexes,functions" --project lumen-connect-fffb6
+if ($LASTEXITCODE -ne 0) { throw "Firebase deployment failed; inspect each deployed component before retrying." }
 if ($ProvisionOwner) { & "$PSScriptRoot\provision.ps1" -Mode owner }
-Write-Host "Backend deployment completed. Enable GitHub Pages from main/root and verify the launch checklist."
+Write-Host "Backend deployment completed. Verify production authorization and GitHub Pages release before use."
