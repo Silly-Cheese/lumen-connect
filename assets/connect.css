@@ -86,3 +86,12 @@
 
 /* Invitation feedback remains visible while the long packet editor scrolls. */
 .staff-invite-dialog footer{flex-direction:column;gap:8px}.invite-feedback{display:grid;gap:5px}.invite-feedback p{margin:0;font-size:13px;line-height:1.4;overflow-wrap:anywhere}.invite-feedback p:empty,.invite-feedback:not(:has(p:not(:empty))){display:none}.invite-guide{color:#775818}.invite-error{color:#9b2633;font-weight:650}.invite-actions{display:flex;justify-content:flex-end;gap:10px;flex-wrap:wrap}.invite-actions button:disabled{opacity:.55;cursor:not-allowed}
+
+/* The account/paperwork dialog has a direct body, rather than a form wrapper.
+   Use a definite viewport-constrained flex layout so growing packet content scrolls
+   inside the body while the dialog title and Close button remain reachable. */
+.ops-dialog.staff-account-dialog[open]{display:flex;flex-direction:column;height:min(840px,90dvh);max-height:90dvh;overflow:hidden}
+.staff-account-dialog>header,.staff-account-dialog>footer{flex:0 0 auto}
+.staff-account-dialog>.ops-form{flex:1 1 auto;min-height:0;min-width:0;overflow:auto;overscroll-behavior:contain;scrollbar-gutter:stable}
+.staff-account-dialog .paper-review,.staff-account-dialog .paper-sign-form{height:auto;max-height:none}
+@media(max-width:800px){.ops-dialog.staff-account-dialog[open]{height:100dvh;max-height:100dvh}.staff-account-dialog>.ops-form{scrollbar-gutter:auto}}
