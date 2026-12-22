@@ -65,3 +65,8 @@ Do not use real confidential organizational information until access-control tes
 ## Release 5.7 — distinct owner self-countersignature
 - [ ] Test self-countersignature on an active owner with all native forms signed, verifying rejection before all signatures, missing explicit attestations, wrong identity, stale attempt and missing disclosed-conflict handling. Confirm Self-certified status, separate immutable execution record and no membership/access change.
 - [ ] Verify the completed full PDF identifies self-certification and does not represent independent review. Ordinary review still prohibits self-review. Verify actual governance authority and any separately required decisions before using real records.
+
+## Release 5.8 — formal print exports
+- [ ] Preview a complete Director and Volunteer packet and an individual form; verify brand styling, document index, page headers/footers, pagination, long wording and disclosure flow, complete signature metadata and no content clipping.
+- [ ] Print/save as PDF in Chrome and verify every page, including first/last, original wording, review mode, authorization, countersignature, conflict handling and metadata. Test long custom forms and multi-page disclosures; browser margin-box support varies.
+- [ ] Export a fully signed pending packet and a historical individual form. Confirm pending/approved/self-certified distinctions and historical reference/attempt, with no current packet wording substituted. Verify readable text export and secure handling.

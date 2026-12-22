@@ -95,3 +95,5 @@
 .staff-account-dialog>.ops-form{flex:1 1 auto;min-height:0;min-width:0;overflow:auto;overscroll-behavior:contain;scrollbar-gutter:stable}
 .staff-account-dialog .paper-review,.staff-account-dialog .paper-sign-form{height:auto;max-height:none}
 @media(max-width:800px){.ops-dialog.staff-account-dialog[open]{height:100dvh;max-height:100dvh}.staff-account-dialog>.ops-form{scrollbar-gutter:auto}}
+
+.paper-export-actions{display:flex;flex-wrap:wrap;gap:10px;align-items:center}.paper-export-actions button{flex:1 1 210px}
