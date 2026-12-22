@@ -145,11 +145,12 @@ service cloud.firestore {
   function assignment(id){return get(/databases/$(database)/documents/trainingAssignments/$(id)).data;}
   function academyGrader(){return academyManager() || permitted('academy.grade');}
   function assignmentAccess(v){return academyGrader() || (learning() && v.learner==request.auth.uid);}
+  match /academyDeletedCourses/{source}/entries/{id}{allow read,write: if false;}
   match /academyCourses/{id}{allow read: if academyManager(); allow write: if false;}
   match /academySchedules/{id}{allow read: if academyManager(); allow write: if false;}
   match /courses/{id}{
    allow read: if academyManager();
-   allow create,update: if academyManager() && request.resource.data.keys().hasOnly(['title','code','description','lesson','questions','passing','status','updatedAt']) && textOk(request.resource.data.title,180) && textOk(request.resource.data.code,50) && optionalText(request.resource.data.description,4000) && textOk(request.resource.data.lesson,40000) && request.resource.data.questions is list && request.resource.data.questions.size()<=30 && request.resource.data.passing is int && request.resource.data.passing>=0 && request.resource.data.passing<=100 && request.resource.data.status in ['draft','published','archived'] && request.resource.data.updatedAt==request.time;
+   allow create,update: if academyManager() && !exists(/databases/$(database)/documents/academyDeletedCourses/legacy/entries/$(id)) && request.resource.data.keys().hasOnly(['title','code','description','lesson','questions','passing','status','updatedAt']) && textOk(request.resource.data.title,180) && textOk(request.resource.data.code,50) && optionalText(request.resource.data.description,4000) && textOk(request.resource.data.lesson,40000) && request.resource.data.questions is list && request.resource.data.questions.size()<=30 && request.resource.data.passing is int && request.resource.data.passing>=0 && request.resource.data.passing<=100 && request.resource.data.status in ['draft','published','archived'] && request.resource.data.updatedAt==request.time;
    allow delete: if false;
   }
   match /trainingAssignments/{id}{
