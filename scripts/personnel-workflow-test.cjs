@@ -75,3 +75,20 @@ test('deletion with excessive related schedules fails atomically',async()=>{
  await assert.rejects(x.call('deleteAcademyCourse','owner',{course:'c',source:'current',expectedTitle:'Course',expectedCode:'C',expectedRevision:1,reason:'Remove',acknowledged:true,confirmation:'DELETE'}),/More than 200/);
  assert.equal(x.records.has('academyCourses/c'),true);assert.equal(x.records.get('academySchedules/s0').enabled,true);assert.equal(x.records.has('academyDeletedCourses/current/entries/c'),false);
 });
+test('active owner can self-assign an authorized digital packet, sign, correct it and receive independent review',async()=>{
+ const x=setup(),{seed}=require('../functions/digital-packets'),type='director';await x.call('publishDigitalPacketMaster','owner',{type,bodies:seed(type).map(f=>f.body),authorized:true,approvalReference:'Example adoption',expectedRevision:0});
+ const particulars={legalName:'Example Owner',legalEntity:'Example Entity',seat:'Director',basis:'new election',actionReference:'Example action',actionDate:'2026-12-22',termStart:'2027-01-01',termEnd:'2028-01-01',termType:'full term',governingReference:'Example bylaws version',orientationReference:'Example orientation',conditions:'None'};
+ const packet={type,digitalMaster:true,revision:1,issueConfirmed:true,particulars},original=x.records.get('members/owner');
+ await assert.rejects(x.call('assignOnboardingPacket','otherOwner',{uid:'owner',packet}),/eligible/);
+ await assert.rejects(x.call('assignOnboardingPacket','owner',{uid:'owner',packet:{type:'none'}}),/authorized digital master/);
+ await x.call('assignOnboardingPacket','owner',{uid:'owner',packet});assert.deepEqual(x.records.get('members/owner'),original);
+ await assert.rejects(x.call('assignOnboardingPacket','owner',{uid:'owner',packet}),/eligible/);
+ await x.call('signOnboardingForm','owner',{attempt:1,formId:'1',consent:true,signature:'Example Owner'});
+ await assert.rejects(x.call('reissueOnboardingPacket','otherOwner',{uid:'owner',expectedAttempt:1,packet,reason:'Unauthorized change'}),/eligible/);
+ await x.call('reissueOnboardingPacket','owner',{uid:'owner',expectedAttempt:1,packet,reason:'Correction'});
+ const issued=x.records.get('onboardingPackets/owner');assert.equal(issued.attempt,2);assert.equal(issued.signedCount,0);assert.ok(x.records.has('onboardingPackets/owner/assignmentHistory/1'));assert.ok(x.records.has('onboardingPackets/owner/submissions/1-1'));
+ for(const f of issued.forms)await x.call('signOnboardingForm','owner',{attempt:2,formId:f.id,consent:true,signature:'Example Owner',conflict:'none'});
+ const review={uid:'owner',attempt:2,decision:'approve',note:'Verified',authorized:true,countersignature:'Independent Example',authorityReference:'Example action',representativeConsent:true,representativeCapacity:'Authorized officer',confirmationDate:'2027-01-01'};
+ await assert.rejects(x.call('reviewOnboardingPacket','owner',review),/Self-review/);await x.call('reviewOnboardingPacket','otherOwner',review);
+ assert.equal(x.records.get('onboardingPackets/owner').status,'approved');assert.equal(x.records.get('onboardingPackets/owner/reviews/2').reviewedBy,'otherOwner');assert.deepEqual(x.records.get('members/owner'),original);
+});

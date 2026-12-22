@@ -53,3 +53,7 @@ Do not use real confidential organizational information until access-control tes
 ## Release 5.4 — invitation form guidance
 - [ ] Open Digital packet masters independently; verify draft review, cancellation, actual approval reference, authorization, publishing and revision switching. Confirm no individual information is requested there.
 - [ ] Verify Invite staff disables submission while the selected master is unapproved, unavailable or being revised. Publish a test master, confirm director particulars appear, and test required-field messages and callable errors in the persistent footer. Confirm a successful invitation and setup-email failure recovery in staging.
+
+## Release 5.5 — owner's own paperwork
+- [ ] In staging, assign a published Director or Volunteer packet to an active owner from My paperwork. Confirm owner permissions/status unchanged and access to sign each form in both onboarding and staff account views.
+- [ ] Verify a second owner cannot assign/reissue the first owner's packet, self-review is rejected, and an independently authorized second owner can review/countersign a fully signed packet without accessing account or authority controls. Verify correction preserves prior records and an existing approved packet cannot be overwritten.
