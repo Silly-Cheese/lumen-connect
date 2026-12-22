@@ -5,9 +5,9 @@ class Node {
  append(...nodes){this.children.push(...nodes)} replaceChildren(...nodes){this.children=nodes} setAttribute(k,v){this[k]=v} addEventListener(k,v){this.listeners[k]=v} scrollIntoView(){}
 }
 function find(node,predicate){if(predicate(node))return node;for(const c of node.children){const found=find(c,predicate);if(found)return found}}
-function setup({unavailable=false,viewer="owner",packet=null}={}){
+function setup({unavailable=false,viewer="owner",packet=null,submissions=[]}={}){
  const master=new Map(),requests=[],source=fs.readFileSync(require.resolve('../assets/onboarding-paperwork.js'),'utf8').replace(/^import .*;$/mg,'').replace(/export function /g,'function ');
- const ctx={document:{createElement:t=>new Node(t)},confirm:()=>true,alert:()=>{},getFunctions:()=>({}),httpsCallable:(_,name)=>async data=>{requests.push({name,data});if(name==='getDigitalPacketMaster'){if(unavailable){unavailable=false;throw Error('Unavailable')}return {data:{master:master.get(data.type)||null,draft:seed(data.type)}}}if(name==='publishDigitalPacketMaster'){master.set(data.type,makeMaster(data.type,data.bodies,data.expectedRevision+1,data.approvalReference));return {data:{ok:true}}}throw Error('unexpected '+name)},auth:{currentUser:{uid:viewer}},db:{},doc:()=>({}),getDoc:async()=>({exists:()=>!!packet,data:()=>packet}),collection:()=>({}),query:()=>({}),limit:()=>({}),getDocs:async()=>({docs:[],empty:true,size:0}),where:()=>({})};
+ const ctx={document:{createElement:t=>new Node(t)},confirm:()=>true,alert:()=>{},getFunctions:()=>({}),httpsCallable:(_,name)=>async data=>{requests.push({name,data});if(name==='getDigitalPacketMaster'){if(unavailable){unavailable=false;throw Error('Unavailable')}return {data:{master:master.get(data.type)||null,draft:seed(data.type)}}}if(name==='publishDigitalPacketMaster'){master.set(data.type,makeMaster(data.type,data.bodies,data.expectedRevision+1,data.approvalReference));return {data:{ok:true}}}throw Error('unexpected '+name)},auth:{currentUser:{uid:viewer}},db:{},doc:()=>({}),getDoc:async()=>({exists:()=>!!packet,data:()=>packet}),collection:(_,name)=>({name}),query:(c)=>c,limit:()=>({}),getDocs:async q=>{const docs=q?.name==="submissions"?submissions.map(s=>({data:()=>s})):[];return {docs,empty:!docs.length,size:docs.length}},where:()=>({})};
  vm.createContext(ctx);vm.runInContext(source+'\nthis.editor=packetEditor;this.mount=mountPaperwork;',ctx);return {editor:ctx.editor,mount:ctx.mount,requests,master};
 }
 const flush=()=>new Promise(r=>setImmediate(r));
@@ -33,4 +33,9 @@ test('owner can sign personal packet in own workspace or account review without 
  const forms=[{id:'1',title:'Acknowledgment',reference:'Test',body:'Example form',kind:'acknowledgment'}],packet={forms,type:'volunteer',status:'pending',attempt:1},x=setup({packet}),member={status:'active',roles:['owner']};
  for(const review of [true,false]){const root=new Node('div');x.mount(root,'owner',{review,member});await flush();assert.ok(button(root,'Review and sign'));assert.ok(button(root,'Correct / reissue pending packet'));assert.equal(button(root,'Record review'),undefined)}
  const other=new Node('div');setup({packet,viewer:'otherOwner'}).mount(other,'owner',{review:true,member});await flush();assert.equal(button(other,'Review and sign'),undefined);assert.equal(button(other,'Correct / reissue pending packet'),undefined);
+});
+test('fully signed owner packet offers separately labeled self-countersignature, not ordinary self-review',async()=>{
+ const forms=[{id:'1',title:'Agreement',reference:'Test',body:'Example agreement',kind:'agreement'}],packet={forms,type:'director',digitalMasterRevision:1,status:'pending',attempt:1},submissions=[{formId:'1',form:forms[0],attempt:1,consent:true,signature:'Owner'}],x=setup({packet,submissions}),member={status:'active',roles:['owner']},root=new Node('div');
+ x.mount(root,'owner',{review:true,member});await flush();assert.ok(find(root,n=>n.textContent==='Owner self-countersignature'));assert.ok(button(root,'Self-countersign & complete'));assert.equal(button(root,'Record review'),undefined);
+ const other=new Node('div');setup({packet,submissions,viewer:'otherOwner'}).mount(other,'owner',{review:true,member});await flush();assert.equal(button(other,'Self-countersign & complete'),undefined);assert.ok(button(other,'Record review'));
 });

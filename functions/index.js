@@ -131,6 +131,24 @@ exports.reviewOnboardingPacket=onCall(options,async req=>{
   audit(tx,actor,uid,"onboarding.packet."+d.decision,{attempt:p.attempt});
  });return {ok:true};
 });
+// An active owner may complete their own native packet in both capacities.
+// This is explicitly self-certification, not independent review or legal confirmation.
+exports.countersignOwnOnboardingPacket=onCall(options,async req=>{
+ const actor=await owner(req),d=req.data||{},ref=packetRef(actor),attempt=whole(d.attempt,1,100000);
+ if(d.uid!==undefined&&d.uid!==actor)bad("This action is only for your own paperwork.");
+ if(d.authorized!==true||d.selfAcknowledged!==true||d.representativeConsent!==true)bad("Confirm actual authority, dual-capacity execution and electronic signature consent.");
+ const note=clean(d.note,8000),countersignature=clean(d.countersignature,150),authorityReference=clean(d.authorityReference,500),representativeCapacity=clean(d.representativeCapacity,200),confirmationDate=validated(()=>packetDate(d.confirmationDate,"completion date"));
+ await db.runTransaction(async tx=>{
+  await checkOwner(tx,actor);const p=(await tx.get(ref)).data(),subs=await tx.get(ref.collection("submissions").where("attempt","==",attempt));
+  if(!p||!p.digitalMasterRevision||!["director","volunteer"].includes(p.type)||p.status!=="pending"||p.attempt!==attempt)throw new HttpsError("failed-precondition","Only your current pending digital packet can be self-certified.");
+  const signed=subs.docs.map(s=>s.data());if(!readyForReview(p,signed))bad("Sign every required form before self-certification.");
+  const disclosed=signed.some(s=>s.conflict==="disclosed");if(disclosed&&(typeof d.conflictReference!=="string"||!d.conflictReference.trim()))bad("Document conflict handling and any required separate determination before completing.");const conflictReference=disclosed?clean(d.conflictReference,2000):"";
+  const record={attempt,decision:"self-certified",reviewMode:"owner-self-certified",independentReview:false,selfAcknowledged:true,authorized:true,note,reviewedBy:actor,reviewedAt:stamp(),countersignature,authorityReference,representativeCapacity,confirmationDate,representativeConsent:true,digitalMasterRevision:p.digitalMasterRevision,conflictDisclosed:disclosed,conflictReference};
+  tx.create(ref.collection("reviews").doc(String(attempt)),record);
+  tx.update(ref,{status:"approved",reviewMode:record.reviewMode,reviewNote:note,approvedAt:stamp(),approvedBy:actor});
+  audit(tx,actor,actor,"onboarding.packet.self-certify",{attempt,reviewMode:record.reviewMode,independentReview:false,conflictDisclosed:disclosed});
+ });return {ok:true};
+});
 exports.activateStaff=onCall(options,async req=>{
  const actor=await owner(req),uid=id(req.data?.uid),reason=clean(req.data?.reason,8000),u=await auth.getUser(uid);if(!u.emailVerified||u.disabled)bad("Account must be verified and enabled.");
  await db.runTransaction(async tx=>{await checkOwner(tx,actor);const ref=db.doc("members/"+uid),m=(await tx.get(ref)).data(),p=(await tx.get(packetRef(uid))).data(),plan=await tx.get(db.doc("onboarding/"+uid)),ack=await tx.get(db.doc("onboarding/"+uid+"/acknowledgments/receipt")),assigned=await tx.get(db.collection("trainingAssignments").where("learner","==",uid)),schedules=await tx.get(db.collection("academySchedules").where("frequency","==","onboarding"));
