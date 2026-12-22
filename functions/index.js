@@ -13,7 +13,72 @@ function clean(v,n){if(typeof v!=="string"||!v.trim()||v.length>n)bad("Invalid t
 function perms(v){if(!Array.isArray(v)||v.some(p=>!permissions.includes(p)))bad("Unknown permission.");return [...new Set(v)]}
 function positions(v){if(!Array.isArray(v)||v.length>50)bad("Invalid appointments.");return [...new Set(v.map(p=>clean(p,150)))]}
 function audit(tx,actor,target,action,extra={}){tx.create(db.collection("audit").doc(),{actorUid:actor,targetUid:target,action,at:stamp(),source:"trusted-callable",...extra})}
-exports.createStaff=onCall(options,async req=>{const actor=await owner(req),d=req.data||{},email=clean(d.email,254).toLowerCase(),name=clean(d.name,150),password=d.password;if(!/^\S+@\S+\.\S+$/.test(email)||typeof password!=="string"||password.length<12||password.length>128)bad("Valid email and password of 12–128 characters required.");const p=perms(d.permissions||[]),pos=positions(d.positions||[]);let u;try{u=await auth.createUser({email,password,displayName:name,emailVerified:false})}catch(e){throw new HttpsError("failed-precondition",e.code==="auth/email-already-exists"?"Account email already exists.":"Account creation failed.")}try{await db.runTransaction(async tx=>{await checkOwner(tx,actor);tx.create(db.doc("members/"+u.uid),{displayName:name,staffId:"LC-"+u.uid,status:"onboarding",roles:["staff"],permissions:p,positions:pos,departments:[],serviceType:"volunteer",createdAt:stamp(),updatedAt:stamp()});audit(tx,actor,u.uid,"provision.staff",{permissions:p})})}catch(e){try{await auth.deleteUser(u.uid)}catch{}throw new HttpsError("internal","Provisioning failed; inspect Authentication for an orphan account before retrying.")}return {uid:u.uid}});
+const {randomBytes}=require("node:crypto");
+const {validatePacket,validateSignature,readyForReview}=require("./onboarding-validation");
+function validated(fn){try{return fn()}catch(e){bad(e.message)}}
+const packetRef=uid=>db.doc("onboardingPackets/"+uid);
+function packetValue(packet,actor){return {...packet,attempt:1,status:"pending",signedCount:0,assignedBy:actor,assignedAt:stamp(),reviewNote:""}}
+exports.createStaff=onCall(options,async req=>{
+ const actor=await owner(req),d=req.data||{},email=clean(d.email,254).toLowerCase(),name=clean(d.name,150);
+ if(!/^\S+@\S+\.\S+$/.test(email)||d.password!==undefined)bad("Use invitation-based account creation with a valid email.");
+ const p=perms(d.permissions||[]),pos=positions(d.positions||[]),packet=validated(()=>validatePacket(d.packet));
+ let u;try{u=await auth.createUser({email,password:randomBytes(48).toString("base64url")+"aA1!",displayName:name,emailVerified:false})}catch(e){throw new HttpsError("failed-precondition",e.code==="auth/email-already-exists"?"Account email already exists.":"Account creation failed.")}
+ try{await db.runTransaction(async tx=>{await checkOwner(tx,actor);
+  tx.create(db.doc("members/"+u.uid),{displayName:name,staffId:"LC-"+u.uid,status:"onboarding",roles:["staff"],permissions:p,positions:pos,departments:[],serviceType:"volunteer",packetRequired:!!packet,createdAt:stamp(),updatedAt:stamp()});
+  tx.create(db.doc("onboarding/"+u.uid),{instructions:"Welcome to Lumen Connect. Review your assigned paperwork, instructions and Academy training. Organizational service is voluntary and uncompensated until further notice. Ask your onboarding coordinator about any questions before signing.",requirements:packet?"Complete every assigned form online.\nComplete assigned Academy training.\nAwait authorized personnel review.":"Complete assigned Academy training and any additional requirements from your coordinator.",manager:actor,updatedAt:stamp()});
+  if(packet)tx.create(packetRef(u.uid),packetValue(packet,actor));audit(tx,actor,u.uid,"provision.staff",{permissions:p,packetType:packet?.type||"none"});
+ })}catch(e){try{await auth.deleteUser(u.uid)}catch{}throw new HttpsError("internal","Provisioning failed; inspect Authentication for an orphan account before retrying.")}
+ return {uid:u.uid};
+});
+exports.staffAccountDetails=onCall(options,async req=>{
+ const actor=await owner(req),uid=id(req.data?.uid),m=(await db.doc("members/"+uid).get()).data();
+ if(!m||m.roles?.includes("owner")&&uid!==actor)throw new HttpsError("permission-denied","Account unavailable.");
+ const u=await auth.getUser(uid);return {email:u.email||"",verified:u.emailVerified,disabled:u.disabled,lastSignIn:u.metadata.lastSignInTime||null};
+});
+exports.saveOnboardingTemplate=onCall(options,async req=>{
+ const actor=await owner(req),d=req.data||{},name=clean(d.name,150),packet=validated(()=>validatePacket(d.packet));if(!packet)bad("Choose a packet.");
+ const ref=db.collection("onboardingTemplates").doc();await db.runTransaction(async tx=>{await checkOwner(tx,actor);tx.create(ref,{name,packet,createdAt:stamp(),createdBy:actor});audit(tx,actor,ref.id,"onboarding.template.create")});return {id:ref.id};
+});
+exports.assignOnboardingPacket=onCall(options,async req=>{
+ const actor=await owner(req),uid=id(req.data?.uid),packet=validated(()=>validatePacket(req.data?.packet));if(!packet)bad("Choose required paperwork.");
+ await db.runTransaction(async tx=>{await checkOwner(tx,actor);const ref=db.doc("members/"+uid),m=(await tx.get(ref)).data(),prior=await tx.get(packetRef(uid));
+  if(uid===actor||!m||m.roles?.includes("owner")||!["active","onboarding"].includes(m.status)||prior.exists)throw new HttpsError("failed-precondition","Available only for eligible members without an existing packet.");
+  tx.create(packetRef(uid),packetValue(packet,actor));tx.update(ref,{packetRequired:true,updatedAt:stamp()});audit(tx,actor,uid,"onboarding.packet.assign",{packetType:packet.type});
+ });return {ok:true};
+});
+exports.signOnboardingForm=onCall(options,async req=>{
+ if(!req.auth?.token.email_verified)throw new HttpsError("unauthenticated","Verified account required.");const uid=req.auth.uid,d=req.data||{},ref=packetRef(uid);
+ return db.runTransaction(async tx=>{const m=(await tx.get(db.doc("members/"+uid))).data(),p=(await tx.get(ref)).data();
+  if(!["active","onboarding"].includes(m?.status)||!p||p.status!=="pending"||d.attempt!==p.attempt)throw new HttpsError("failed-precondition","Packet unavailable or changed; refresh.");
+  const form=p.forms.find(f=>f.id===d.formId);if(!form)bad("Unknown form.");const target=ref.collection("submissions").doc(p.attempt+"-"+form.id),prior=await tx.get(target);
+  if(prior.exists)return {ok:true,alreadySigned:true};const v=validated(()=>validateSignature(form,d));
+  tx.create(target,{...v,uid,formId:form.id,attempt:p.attempt,form,email:req.auth.token.email||"",signedAt:stamp()});tx.update(ref,{signedCount:(p.signedCount||0)+1});audit(tx,uid,uid,"onboarding.form.sign",{formId:form.id,attempt:p.attempt});return {ok:true};
+ });
+});
+exports.reviewOnboardingPacket=onCall(options,async req=>{
+ const actor=await owner(req),d=req.data||{},uid=id(d.uid),ref=packetRef(uid),attempt=whole(d.attempt,1,100000),note=clean(d.note,8000);if(uid===actor)bad("Self-review is prohibited.");
+ if(!["approve","return"].includes(d.decision))bad("Invalid review decision.");
+ await db.runTransaction(async tx=>{await checkOwner(tx,actor);const m=(await tx.get(db.doc("members/"+uid))).data(),p=(await tx.get(ref)).data(),subs=await tx.get(ref.collection("submissions").where("attempt","==",attempt));
+  if(!["active","onboarding"].includes(m?.status)||!p||p.status!=="pending"||p.attempt!==d.attempt)throw new HttpsError("failed-precondition","Packet changed or no longer available.");
+  const signed=subs.docs.map(s=>s.data());if(!readyForReview(p,signed))bad("Every required form must be signed before review.");
+  if(d.decision==="return"){tx.create(ref.collection("reviews").doc(String(p.attempt)),{attempt:p.attempt,decision:"returned",note,reviewedBy:actor,reviewedAt:stamp()});tx.update(ref,{attempt:p.attempt+1,signedCount:0,reviewNote:note});}
+  else {if(d.authorized!==true)bad("Confirm authorized review and any necessary independent conflict review.");const agreement=p.forms.some(f=>f.kind==="agreement");const countersignature=agreement?clean(d.countersignature,150):"";const authorityReference=agreement?clean(d.authorityReference,500):"";
+   const review={attempt:p.attempt,decision:"approved",note,reviewedBy:actor,reviewedAt:stamp(),countersignature,authorityReference};tx.create(ref.collection("reviews").doc(String(p.attempt)),review);tx.update(ref,{status:"approved",reviewNote:note,approvedAt:stamp(),approvedBy:actor});}
+  audit(tx,actor,uid,"onboarding.packet."+d.decision,{attempt:p.attempt});
+ });return {ok:true};
+});
+exports.activateStaff=onCall(options,async req=>{
+ const actor=await owner(req),uid=id(req.data?.uid),reason=clean(req.data?.reason,8000),u=await auth.getUser(uid);if(!u.emailVerified||u.disabled)bad("Account must be verified and enabled.");
+ await db.runTransaction(async tx=>{await checkOwner(tx,actor);const ref=db.doc("members/"+uid),m=(await tx.get(ref)).data(),p=(await tx.get(packetRef(uid))).data(),plan=await tx.get(db.doc("onboarding/"+uid)),ack=await tx.get(db.doc("onboarding/"+uid+"/acknowledgments/receipt")),assigned=await tx.get(db.collection("trainingAssignments").where("learner","==",uid)),schedules=await tx.get(db.collection("academySchedules").where("frequency","==","onboarding"));
+  if(m?.status!=="onboarding"||m.roles?.includes("owner"))bad("Only onboarding staff can be activated here.");
+  if((m.packetRequired||p)&&p?.status!=="approved")bad("Required paperwork must be approved first.");
+  if(!plan.exists||!ack.exists||!ack.data().version?.isEqual(plan.data().updatedAt))bad("The current onboarding plan must be acknowledged.");
+  if(assigned.docs.some(a=>!["passed","cancelled"].includes(a.data().status)))bad("Training assignments remain unresolved.");
+  for(const s of schedules.docs){const v=s.data();if(v.enabled&&v.start.toMillis()<=Date.now()&&!assigned.docs.some(a=>a.data().schedule===s.id&&a.data().status==="passed"))bad("Standing onboarding course must be assigned and passed.");}
+  tx.update(ref,{status:"active",updatedAt:stamp()});tx.set(db.doc("directory/"+uid),{displayName:m.displayName,staffId:m.staffId,positions:m.positions||[],departments:m.departments||[]});
+  tx.create(db.collection("personnelCases").doc(uid).collection("actions").doc(),{action:"activate",reason,previousStatus:"onboarding",nextStatus:"active",actorUid:actor,at:stamp(),source:"trusted-callable"});audit(tx,actor,uid,"staff.activate");
+ });return {ok:true};
+});
 exports.updateStaff=onCall(options,async req=>{const actor=await owner(req),d=req.data||{},uid=clean(d.uid,128),p=perms(d.permissions),pos=positions(d.positions);if(uid.includes("/"))bad("Invalid account.");await db.runTransaction(async tx=>{await checkOwner(tx,actor);const ref=db.doc("members/"+uid),s=await tx.get(ref),m=s.data();if(!m||m.status==="separated")throw new HttpsError("failed-precondition","Account unavailable.");if(m.roles?.includes("owner")&&uid!==actor)throw new HttpsError("permission-denied","Cannot modify another owner.");if(d.expectedPermissions!==undefined||d.expectedPositions!==undefined){if(!Array.isArray(d.expectedPermissions)||!Array.isArray(d.expectedPositions)||JSON.stringify(d.expectedPermissions)!==JSON.stringify(m.permissions||[])||JSON.stringify(d.expectedPositions)!==JSON.stringify(m.positions||[]))throw new HttpsError("aborted","Account authority changed since opening the editor. Close, refresh and review again.");}tx.update(ref,{permissions:p,positions:pos,updatedAt:stamp()});if(m.status==="active")tx.set(db.doc("directory/"+uid),{displayName:m.displayName,staffId:m.staffId,positions:pos,departments:m.departments||[]});audit(tx,actor,uid,"staff.authority.update",{previousPermissions:m.permissions||[],permissions:p,positions:pos})});return {ok:true}});
 
 const {onSchedule}=require("firebase-functions/v2/scheduler");
@@ -80,3 +145,4 @@ exports.deleteAcademyAssignment=onCall(options,async req=>{
   return {ok:true,alreadyDeleted:false};
  });
 });
+

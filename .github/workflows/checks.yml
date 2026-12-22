@@ -9,3 +9,4 @@ jobs:
         with:
           node-version: '22'
       - run: node scripts/check.cjs
+      - run: node --test scripts/onboarding-test.cjs

@@ -22,3 +22,13 @@ Do not use real confidential organizational information until access-control tes
 - Verify bounded result notices, rejected writes, failed queries and reconnect behavior. Inspect browser console on each route.
 - Confirm Functions billing, scheduler and required indexes; deploy from the reviewed release using scripts/deploy.ps1.
 - Release only after emulator and authenticated staging checks pass. Static source checks are not production certification. If a gate fails, stop deployment and preserve evidence; restore reviewed prior rules/code if necessary without deleting organizational data.
+
+
+## Release 5.0 — invitation and signed paperwork acceptance
+- [ ] Deploy Functions and Firestore rules together; review owner-only packet, template, submission and review rules.
+- [ ] Invite a disposable test account with the Director packet. Confirm no administrator-chosen password, no public signup, and expected Firebase password setup email received. Exercise resend, email verification, first-entry routing and sign-out.
+- [ ] Verify a second test account cannot read another member's packet, submission or review; an onboarding learner cannot write these records directly or access active-only modules.
+- [ ] Confirm conflict selection and details validation, immutable exact wording/version/signature snapshots, consent, duplicate-submit behavior, return followed by a new attempt, archived signatures, owner countersignature and signed record export.
+- [ ] Reject self-review and activation before verified identity, approved paperwork, current onboarding-plan receipt and required Academy completion. Recheck CLI activation guard.
+- [ ] Approve actual policy/form versions and individual agreement details. Verify independent conflict-review and appointment authority before granting Board permissions. Existing active member rights must not be suspended automatically.
+- [ ] Test mobile and desktop UI, email delivery failure recovery and legacy onboarding with no packet. No real invitation until these checks pass.
