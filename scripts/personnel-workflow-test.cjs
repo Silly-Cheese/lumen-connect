@@ -92,3 +92,19 @@ test('active owner can self-assign an authorized digital packet, sign, correct i
  await assert.rejects(x.call('reviewOnboardingPacket','owner',review),/Self-review/);await x.call('reviewOnboardingPacket','otherOwner',review);
  assert.equal(x.records.get('onboardingPackets/owner').status,'approved');assert.equal(x.records.get('onboardingPackets/owner/reviews/2').reviewedBy,'otherOwner');assert.deepEqual(x.records.get('members/owner'),original);
 });
+test('explicit owner self-countersignature completes own signed packet without claiming independent approval',async()=>{
+ const x=setup(),{seed}=require('../functions/digital-packets'),type='director';await x.call('publishDigitalPacketMaster','owner',{type,bodies:seed(type).map(f=>f.body),authorized:true,approvalReference:'Example adoption',expectedRevision:0});
+ const particulars={legalName:'Example Owner',legalEntity:'Example Entity',seat:'Director',basis:'new election',actionReference:'Example action',actionDate:'2026-12-22',termStart:'2027-01-01',termEnd:'2028-01-01',termType:'full term',governingReference:'Example bylaws version',orientationReference:'Example orientation',conditions:'None'},packet={type,digitalMaster:true,revision:1,issueConfirmed:true,particulars},original=x.records.get('members/owner');
+ await x.call('assignOnboardingPacket','owner',{uid:'owner',packet});
+ const d={uid:'owner',attempt:1,note:'Authorized example execution',authorized:true,selfAcknowledged:true,representativeConsent:true,countersignature:'Example Owner',representativeCapacity:'Example authorized officer',authorityReference:'Example authorization',confirmationDate:'2027-01-01'};
+ await assert.rejects(x.call('countersignOwnOnboardingPacket','old',d),/owner required/);
+ await assert.rejects(x.call('countersignOwnOnboardingPacket','otherOwner',d),/only for your own/);
+ await assert.rejects(x.call('countersignOwnOnboardingPacket','owner',d),/Sign every required/);
+ for(const f of x.records.get('onboardingPackets/owner').forms)await x.call('signOnboardingForm','owner',{attempt:1,formId:f.id,consent:true,signature:'Example Owner',conflict:'disclosed',details:'Example interest'});
+ await assert.rejects(x.call('countersignOwnOnboardingPacket','owner',{...d,selfAcknowledged:false}),/dual-capacity/);
+ await assert.rejects(x.call('countersignOwnOnboardingPacket','owner',d),/Document conflict handling/);
+ await x.call('countersignOwnOnboardingPacket','owner',{...d,conflictReference:'Example documented conflict handling'});
+ const record=x.records.get('onboardingPackets/owner/reviews/1'),p=x.records.get('onboardingPackets/owner');
+ assert.equal(record.decision,'self-certified');assert.equal(record.independentReview,false);assert.equal(record.reviewedBy,'owner');assert.equal(record.countersignature,'Example Owner');assert.equal(record.conflictReference,'Example documented conflict handling');assert.equal(p.status,'approved');assert.equal(p.reviewMode,'owner-self-certified');assert.deepEqual(x.records.get('members/owner'),original);
+ await assert.rejects(x.call('countersignOwnOnboardingPacket','owner',{...d,conflictReference:'Example'}),/pending digital packet/);
+});

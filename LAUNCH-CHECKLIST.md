@@ -61,3 +61,7 @@ Do not use real confidential organizational information until access-control tes
 ## Release 5.6 — account paperwork dialog scrolling
 - [ ] At desktop and phone viewport sizes, open Account & paperwork for a user with no packet. Select Director, expand the long packet editor, and verify mouse-wheel, keyboard and touch scrolling reaches appointment fields and the assignment button. The title and Close button must remain reachable.
 - [ ] Open an assigned packet, review and sign a form, and expand review/reissue forms. Verify the scrolling area expands with content, the body scrolls without clipping and closing the dialog restores the normal page.
+
+## Release 5.7 — distinct owner self-countersignature
+- [ ] Test self-countersignature on an active owner with all native forms signed, verifying rejection before all signatures, missing explicit attestations, wrong identity, stale attempt and missing disclosed-conflict handling. Confirm Self-certified status, separate immutable execution record and no membership/access change.
+- [ ] Verify the completed full PDF identifies self-certification and does not represent independent review. Ordinary review still prohibits self-review. Verify actual governance authority and any separately required decisions before using real records.
