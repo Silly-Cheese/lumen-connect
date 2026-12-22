@@ -3,7 +3,7 @@ $ErrorActionPreference = "Stop"
 Set-Location (Split-Path -Parent $PSScriptRoot)
 node scripts/check.cjs
 if ($LASTEXITCODE -ne 0) { throw "Source validation failed." }
-node --test scripts/onboarding-test.cjs scripts/personnel-workflow-test.cjs
+node --test scripts/onboarding-test.cjs scripts/personnel-workflow-test.cjs scripts/digital-packets-test.cjs
 if ($LASTEXITCODE -ne 0) { throw "Personnel workflow validation tests failed." }
 if (-not (Get-Command firebase.cmd -ErrorAction SilentlyContinue)) { throw "Install Firebase CLI: npm.cmd install -g firebase-tools" }
 firebase.cmd login

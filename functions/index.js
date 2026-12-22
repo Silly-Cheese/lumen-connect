@@ -17,13 +17,23 @@ const {randomBytes}=require("node:crypto");
 const {validatePacket,validateSignature,readyForReview}=require("./onboarding-validation");
 function validated(fn){try{return fn()}catch(e){bad(e.message)}}
 const packetRef=uid=>db.doc("onboardingPackets/"+uid);
+const {seed,makeMaster,issueMaster,date:packetDate}=require("./digital-packets");
+const masterRef=type=>db.doc("digitalPacketMasters/"+type);
+function digitalType(type){if(!["director","volunteer"].includes(type))bad("Invalid digital master type.");return type}
+async function resolvePacket(input,read=ref=>ref.get()){
+ if(!input?.digitalMaster)return validated(()=>validatePacket(input));const type=digitalType(input.type),snap=await read(masterRef(type));return validated(()=>issueMaster(snap.data(),input));
+}
+exports.getDigitalPacketMaster=onCall(options,async req=>{await owner(req);const type=digitalType(req.data?.type),snap=await masterRef(type).get();return {master:snap.exists?snap.data():null,draft:seed(type)};});
+exports.publishDigitalPacketMaster=onCall(options,async req=>{
+ const actor=await owner(req),d=req.data||{},type=digitalType(d.type),ref=masterRef(type);if(d.authorized!==true)bad("Confirm authorized approval of the complete native digital master.");const expected=whole(d.expectedRevision,0,100000);return db.runTransaction(async tx=>{await checkOwner(tx,actor);const old=(await tx.get(ref)).data();if((old?.revision||0)!==expected)throw new HttpsError("aborted","Digital master changed; refresh and review the current version.");const master=validated(()=>makeMaster(type,d.bodies,expected+1,d.approvalReference));const record={...master,approvedBy:actor,approvedAt:stamp()};tx.create(ref.collection("versions").doc(String(master.revision)),record);tx.set(ref,record);audit(tx,actor,type,"onboarding.master.publish",{revision:master.revision});return {revision:master.revision};});
+});
 function packetValue(packet,actor){return {...packet,attempt:1,status:"pending",signedCount:0,assignedBy:actor,assignedAt:stamp(),reviewNote:""}}
 exports.createStaff=onCall(options,async req=>{
  const actor=await owner(req),d=req.data||{},email=clean(d.email,254).toLowerCase(),name=clean(d.name,150);
  if(!/^\S+@\S+\.\S+$/.test(email)||d.password!==undefined)bad("Use invitation-based account creation with a valid email.");
- const p=perms(d.permissions||[]),pos=positions(d.positions||[]),packet=validated(()=>validatePacket(d.packet));
+ const p=perms(d.permissions||[]),pos=positions(d.positions||[]);await resolvePacket(d.packet);
  let u;try{u=await auth.createUser({email,password:randomBytes(48).toString("base64url")+"aA1!",displayName:name,emailVerified:false})}catch(e){throw new HttpsError("failed-precondition",e.code==="auth/email-already-exists"?"Account email already exists.":"Account creation failed.")}
- try{await db.runTransaction(async tx=>{await checkOwner(tx,actor);
+ try{await db.runTransaction(async tx=>{await checkOwner(tx,actor);const packet=await resolvePacket(d.packet,ref=>tx.get(ref));
   tx.create(db.doc("members/"+u.uid),{displayName:name,staffId:"LC-"+u.uid,status:"onboarding",roles:["staff"],permissions:p,positions:pos,departments:[],serviceType:"volunteer",packetRequired:!!packet,createdAt:stamp(),updatedAt:stamp()});
   tx.create(db.doc("onboarding/"+u.uid),{instructions:"Welcome to Lumen Connect. Review your assigned paperwork, instructions and Academy training. Organizational service is voluntary and uncompensated until further notice. Ask your onboarding coordinator about any questions before signing.",requirements:packet?"Complete every assigned form online.\nComplete assigned Academy training.\nAwait authorized personnel review.":"Complete assigned Academy training and any additional requirements from your coordinator.",manager:actor,updatedAt:stamp()});
   if(packet)tx.create(packetRef(u.uid),packetValue(packet,actor));audit(tx,actor,u.uid,"provision.staff",{permissions:p,packetType:packet?.type||"none"});
@@ -83,10 +93,20 @@ exports.saveOnboardingTemplate=onCall(options,async req=>{
  const ref=db.collection("onboardingTemplates").doc();await db.runTransaction(async tx=>{await checkOwner(tx,actor);tx.create(ref,{name,packet,createdAt:stamp(),createdBy:actor});audit(tx,actor,ref.id,"onboarding.template.create")});return {id:ref.id};
 });
 exports.assignOnboardingPacket=onCall(options,async req=>{
- const actor=await owner(req),uid=id(req.data?.uid),packet=validated(()=>validatePacket(req.data?.packet));if(!packet)bad("Choose required paperwork.");
- await db.runTransaction(async tx=>{await checkOwner(tx,actor);const ref=db.doc("members/"+uid),m=(await tx.get(ref)).data(),prior=await tx.get(packetRef(uid));
+ const actor=await owner(req),uid=id(req.data?.uid);
+ await db.runTransaction(async tx=>{await checkOwner(tx,actor);const ref=db.doc("members/"+uid),m=(await tx.get(ref)).data(),prior=await tx.get(packetRef(uid)),packet=await resolvePacket(req.data?.packet,r=>tx.get(r));if(!packet)bad("Choose required paperwork.");
   if(uid===actor||!m||m.roles?.includes("owner")||!["active","onboarding"].includes(m.status)||prior.exists)throw new HttpsError("failed-precondition","Available only for eligible members without an existing packet.");
   tx.create(packetRef(uid),packetValue(packet,actor));tx.update(ref,{packetRequired:true,updatedAt:stamp()});audit(tx,actor,uid,"onboarding.packet.assign",{packetType:packet.type});
+ });return {ok:true};
+});
+// Correct an issued pending packet without replacing any prior signatures or review records.
+exports.reissueOnboardingPacket=onCall(options,async req=>{
+ const actor=await owner(req),d=req.data||{},uid=id(d.uid),reason=clean(d.reason,2000),ref=packetRef(uid);
+ if(uid===actor||d.packet?.digitalMaster!==true)bad("Select an authorized digital master for reissue.");
+ await db.runTransaction(async tx=>{await checkOwner(tx,actor);const member=(await tx.get(db.doc("members/"+uid))).data(),prior=(await tx.get(ref)).data(),packet=await resolvePacket(d.packet,r=>tx.get(r));
+  if(!["active","onboarding"].includes(member?.status)||member.roles?.includes("owner")||prior?.status!=="pending"||prior.attempt!==d.expectedAttempt)throw new HttpsError("failed-precondition","Only the current pending packet is eligible for reissue.");
+  tx.create(ref.collection("assignmentHistory").doc(String(prior.attempt)),{...prior,supersededAt:stamp(),supersededBy:actor,reissueReason:reason});
+  tx.set(ref,{...packetValue(packet,actor),attempt:prior.attempt+1,reissueReason:reason});audit(tx,actor,uid,"onboarding.packet.reissue",{priorAttempt:prior.attempt,attempt:prior.attempt+1,reason});
  });return {ok:true};
 });
 exports.signOnboardingForm=onCall(options,async req=>{
@@ -106,7 +126,8 @@ exports.reviewOnboardingPacket=onCall(options,async req=>{
   const signed=subs.docs.map(s=>s.data());if(!readyForReview(p,signed))bad("Every required form must be signed before review.");
   if(d.decision==="return"){tx.create(ref.collection("reviews").doc(String(p.attempt)),{attempt:p.attempt,decision:"returned",note,reviewedBy:actor,reviewedAt:stamp()});tx.update(ref,{attempt:p.attempt+1,signedCount:0,reviewNote:note});}
   else {if(d.authorized!==true)bad("Confirm authorized review and any necessary independent conflict review.");const agreement=p.forms.some(f=>f.kind==="agreement");const countersignature=agreement?clean(d.countersignature,150):"";const authorityReference=agreement?clean(d.authorityReference,500):"";
-   const review={attempt:p.attempt,decision:"approved",note,reviewedBy:actor,reviewedAt:stamp(),countersignature,authorityReference};tx.create(ref.collection("reviews").doc(String(p.attempt)),review);tx.update(ref,{status:"approved",reviewNote:note,approvedAt:stamp(),approvedBy:actor});}
+   let confirmation={};if(p.digitalMasterRevision&&p.type==="director"){if(d.representativeConsent!==true)bad("Authorized representative electronic signature consent is required.");confirmation={representativeCapacity:clean(d.representativeCapacity,200),confirmationDate:validated(()=>packetDate(d.confirmationDate,"confirmation date")),representativeConsent:true,digitalMasterRevision:p.digitalMasterRevision};}
+   const review={attempt:p.attempt,decision:"approved",note,reviewedBy:actor,reviewedAt:stamp(),countersignature,authorityReference,...confirmation};tx.create(ref.collection("reviews").doc(String(p.attempt)),review);tx.update(ref,{status:"approved",reviewNote:note,approvedAt:stamp(),approvedBy:actor});}
   audit(tx,actor,uid,"onboarding.packet."+d.decision,{attempt:p.attempt});
  });return {ok:true};
 });
