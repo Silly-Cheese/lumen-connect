@@ -1,7 +1,7 @@
 import {mountBoard} from "./board.js?v=4.0";
 import {mountDashboard} from "./dashboard.js?v=4.0";
 import {mountRecords} from "./records.js?v=4.0";
-import {mountPeople} from "./people.js?v=5.1";
+import {mountPeople} from "./people.js?v=5.2";
 import {mountInstitution} from "./institution.js?v=4.0";
 import {mountOperations} from "./operations.js?v=5.1";
 import {mountChat} from "./chat.js?v=4.0";
@@ -39,7 +39,7 @@ else if(["governance","executive","approvals"].includes(m[0])){disposeView=mount
 else if(m[0]==="academy"){const {mountAcademy}=await import("./academy.js?v=4.3");if(token===viewEpoch&&member)disposeView=mountAcademy(root,member)}
 else if(["personnel","onboarding"].includes(m[0])){disposeView=mountPeople(root,member,m[0])}
 else if(["department-selection","department-review"].includes(m[0])){const {mountDepartmentRequests}=await import("./department-requests.js?v=5.1");if(token===viewEpoch&&member)disposeView=mountDepartmentRequests(root,member,m[0]==="department-review")}
-else if(m[0]==="staff-admin"){const {mountStaffAdmin}=await import("./staff-admin.js?v=5.1");if(token===viewEpoch&&member)disposeView=mountStaffAdmin(root,member)}
+else if(m[0]==="staff-admin"){const {mountStaffAdmin}=await import("./staff-admin.js?v=5.2");if(token===viewEpoch&&member)disposeView=mountStaffAdmin(root,member)}
 else if(["records","reports","compliance","administration"].includes(m[0])){disposeView=mountRecords(root,member,m[0])}
 else if(m[0]==="profile"){root.append(header("My profile","Your authorized organizational identity."),dataCard([["Name",member.displayName],["Personnel number",member.staffId],["Account",auth.currentUser?.email],["Status",member.status],["Appointments",(member.positions||[]).join(", ")],["Departments",(member.departments||[]).join(", ")],["Roles",(member.roles||[]).join(", ")],["Service","Unpaid volunteer"]]));const request=el("a","Request a department assignment","secondary");request.href="#department-selection";root.append(request);const b=el("button","Sign out");b.type="button";b.onclick=()=>signOut(auth);root.append(b)}
 else if(m[0]==="directory"){root.append(header(m[1],m[0]==="directory"?"Search active organizational directory entries.":m[0]==="departments"?"Registered organizational departments.":"Authorized personnel records."));const rows=await records(m[0]==="personnel"?"members":m[0],token);if(!rows)return;if(rows.length===300)root.append(el("p","Directory limited to 300 entries.","ops-status"));filterList(root,rows,r=>[String(r.displayName||r.name||r.id),m[0]==="departments"?String(r.description||"Organizational unit"):String([r.staffId,...(r.positions||[]),...(r.departments||[]),m[0]==="personnel"?r.status:""].filter(Boolean).join(" · "))])}
