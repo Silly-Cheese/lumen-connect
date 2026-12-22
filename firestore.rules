@@ -24,6 +24,16 @@ service cloud.firestore {
    allow create,update: if owner() && request.resource.data.keys().hasOnly(['name','description','lead','members','updatedAt']) && textOk(request.resource.data.name,150) && optionalText(request.resource.data.description,2000) && activeUid(request.resource.data.lead) && request.resource.data.members is list && request.resource.data.members.size()<=100 && request.resource.data.lead in request.resource.data.members && request.resource.data.updatedAt==request.time;
    allow delete: if false;
   }
+  // Selected department preferences and decisions are private personnel records.
+  match /departmentRequests/{uid}{
+   allow get: if owner() || (learning() && request.auth.uid==uid);
+   allow list: if owner();
+   allow write: if false;
+   match /history/{requestId}{
+    allow read: if owner() || (learning() && request.auth.uid==uid);
+    allow write: if false;
+   }
+  }
   match /positions/{id}{
    allow read: if active();
    allow write: if false;

@@ -32,3 +32,8 @@ Do not use real confidential organizational information until access-control tes
 - [ ] Reject self-review and activation before verified identity, approved paperwork, current onboarding-plan receipt and required Academy completion. Recheck CLI activation guard.
 - [ ] Approve actual policy/form versions and individual agreement details. Verify independent conflict-review and appointment authority before granting Board permissions. Existing active member rights must not be suspended automatically.
 - [ ] Test mobile and desktop UI, email delivery failure recovery and legacy onboarding with no packet. No real invitation until these checks pass.
+
+## Release 5.1 — acceptance checks
+- [ ] With separate onboarding and active test accounts, request existing departments, reject duplicate selections and withdraw/re-submit. Verify another member cannot read private request records, write approval or access the onboarding-only catalog beyond its sanitized fields.
+- [ ] As owner, approve one requested department and verify the actual department roster, member profile and active directory labels. Confirm onboarding status remains onboarding and no unrelated appointments or permissions change. Reject a stale review after withdrawal or replacement.
+- [ ] Test deletion on disposable non-owner accounts only: require recent sign-in, correct typed confirmation and reason; block self/owner deletion and existing department leadership. Verify login is gone, workspace access revoked, directory and membership removed, pending request cancelled, signed and governance records retained, and archived member visible only under the appropriate staff filter. Simulate Auth deletion failure then retry. Review outstanding tasks and legal office separately.
