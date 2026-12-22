@@ -49,3 +49,29 @@ test('native director review requires separate countersignature particulars and 
  await x.call('reviewOnboardingPacket','owner',{...review,representativeConsent:true,representativeCapacity:'Authorized officer',confirmationDate:'2027-01-01'});
  const r=x.records.get('onboardingPackets/new/reviews/1');assert.equal(r.representativeConsent,true);assert.equal(r.confirmationDate,'2027-01-01');assert.equal(r.representativeCapacity,'Authorized officer');assert.equal(x.records.get('members/new').status,'onboarding');assert.equal(x.records.get('onboardingPackets/new').status,'approved');
 });
+test('course deletion is owner-only, confirmed, stale-safe and preserves all existing training records',async()=>{
+ const x=setup(),course={title:'Test course',code:'EX-101',revision:3,status:'published',modules:[{title:'Module'}]},payload={course:'c',source:'current',expectedTitle:course.title,expectedCode:course.code,expectedRevision:3,reason:'Remove duplicate',confirmation:'DELETE',acknowledged:true};
+ x.records.set('members/old',{...x.records.get('members/old'),permissions:['academy.manage']});
+ x.records.set('academyCourses/c',course);x.records.set('academyCourses/keep',{title:'Keep'});
+ x.records.set('academySchedules/s',{course:'c',frequency:'onboarding',enabled:true,lastCount:2});x.records.set('academySchedules/p',{course:'c',frequency:'annual',enabled:false});x.records.set('academySchedules/other',{course:'keep',enabled:true});
+ const a={learner:'new',course:'c',title:'Test course',status:'assigned',modules:[{title:'Module'}]},b={learner:'old',course:'c',status:'passed',score:99};
+ x.records.set('trainingAssignments/a',a);x.records.set('trainingAssignments/b',b);x.records.set('trainingAssignments/b/submission/old',{answers:'saved'});x.records.set('trainingAssignments/a/private/checks',{checks:['saved']});
+ await assert.rejects(x.call('deleteAcademyCourse','old',payload),/owner required/);await assert.rejects(x.call('deleteAcademyCourse','owner',{...payload,confirmation:'no'}),/Confirm/);await assert.rejects(x.call('deleteAcademyCourse','owner',{...payload,expectedRevision:2}),/Course changed/);assert.equal(x.records.has('academyCourses/c'),true);
+ const r=await x.call('deleteAcademyCourse','owner',payload);assert.equal(r.schedulesRetired,2);assert.equal(x.records.has('academyCourses/c'),false);assert.deepEqual(x.records.get('academyDeletedCourses/current/entries/c').course,course);
+ assert.equal(x.records.get('academySchedules/s').enabled,false);assert.equal(x.records.get('academySchedules/s').lastCount,2);assert.equal(x.records.get('academySchedules/s').deletedCourseTitle,course.title);assert.ok(x.records.get('academySchedules/p').courseDeletedAt);assert.equal(x.records.get('academySchedules/other').enabled,true);
+ assert.deepEqual(x.records.get('trainingAssignments/a'),a);assert.deepEqual(x.records.get('trainingAssignments/b'),b);assert.equal(x.records.get('trainingAssignments/b/submission/old').answers,'saved');assert.deepEqual(x.records.get('trainingAssignments/a/private/checks').checks,['saved']);
+ await assert.rejects(x.call('toggleAcademySchedule','owner',{id:'s',enabled:true}),/deleted or no longer published/);
+ await assert.rejects(x.call('saveAcademySchedule','owner',{course:'c',frequency:'once',scope:'active',start:'2027-01-01',dueDays:7}),/Publish the course/);
+ assert.equal((await x.call('deleteAcademyCourse','owner',payload)).alreadyDeleted,true);
+});
+test('legacy deletion does not touch a same-ID modern course or its schedules',async()=>{
+ const x=setup(),legacy={title:'Legacy',code:'L-101',status:'published',lesson:'Example'};
+ x.records.set('courses/c',legacy);x.records.set('academyCourses/c',{title:'Modern',status:'published',revision:1});x.records.set('academySchedules/s',{course:'c',enabled:true});x.records.set('trainingAssignments/a',{course:'c',lesson:'Example'});
+ await x.call('deleteAcademyCourse','owner',{course:'c',source:'legacy',expectedTitle:'Legacy',expectedCode:'L-101',expectedUpdatedAt:null,reason:'Retire legacy',acknowledged:true,confirmation:'DELETE'});
+ assert.equal(x.records.has('courses/c'),false);assert.deepEqual(x.records.get('academyDeletedCourses/legacy/entries/c').course,legacy);assert.equal(x.records.get('academyCourses/c').title,'Modern');assert.equal(x.records.get('academySchedules/s').enabled,true);assert.equal(x.records.get('trainingAssignments/a').lesson,'Example');
+});
+test('deletion with excessive related schedules fails atomically',async()=>{
+ const x=setup();x.records.set('academyCourses/c',{title:'Course',code:'C',revision:1});for(let i=0;i<201;i++)x.records.set('academySchedules/s'+i,{course:'c',enabled:true});
+ await assert.rejects(x.call('deleteAcademyCourse','owner',{course:'c',source:'current',expectedTitle:'Course',expectedCode:'C',expectedRevision:1,reason:'Remove',acknowledged:true,confirmation:'DELETE'}),/More than 200/);
+ assert.equal(x.records.has('academyCourses/c'),true);assert.equal(x.records.get('academySchedules/s0').enabled,true);assert.equal(x.records.has('academyDeletedCourses/current/entries/c'),false);
+});
