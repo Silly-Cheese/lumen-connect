@@ -35,6 +35,49 @@ exports.staffAccountDetails=onCall(options,async req=>{
  if(!m||m.roles?.includes("owner")&&uid!==actor)throw new HttpsError("permission-denied","Account unavailable.");
  const u=await auth.getUser(uid);return {email:u.email||"",verified:u.emailVerified,disabled:u.disabled,lastSignIn:u.metadata.lastSignInTime||null};
 });
+const {eligibleMember,validatePreferences,validateCurrentRequest,validateDepartmentDecision,canDeleteAccount,recentlyAuthenticated}=require("./personnel-validation");
+const requestRef=uid=>db.doc("departmentRequests/"+uid);
+function verifiedUid(req){if(!req.auth?.token.email_verified)throw new HttpsError("unauthenticated","Verified account required.");return req.auth.uid}
+exports.listDepartmentChoices=onCall(options,async req=>{
+ const uid=verifiedUid(req),m=(await db.doc("members/"+uid).get()).data();if(!eligibleMember(m))throw new HttpsError("permission-denied","Account unavailable.");
+ const snap=await db.collection("departments").limit(301).get();return {departments:snap.docs.slice(0,300).map(d=>({id:d.id,name:d.data().name||"Department",description:d.data().description||"",assigned:d.data().members?.includes(uid)||d.data().lead===uid})),limited:snap.size>300};
+});
+exports.submitDepartmentRequest=onCall(options,async req=>{
+ const uid=verifiedUid(req),d=req.data||{},ids=validated(()=>validatePreferences(d.preferences)),reason=clean(d.reason,2000),ref=requestRef(uid),requestId=db.collection("departmentRequests").doc().id;
+ await db.runTransaction(async tx=>{const m=(await tx.get(db.doc("members/"+uid))).data(),prior=(await tx.get(ref)).data();if(!eligibleMember(m))throw new HttpsError("permission-denied","Account unavailable.");if(prior?.status==="pending")throw new HttpsError("failed-precondition","You already have a pending request. Withdraw it before submitting another.");
+  const departments=await Promise.all(ids.map(v=>tx.get(db.doc("departments/"+v))));if(departments.some(v=>!v.exists))bad("A selected department no longer exists. Refresh your choices.");if(departments.some(v=>v.data().members?.includes(uid)||v.data().lead===uid))bad("You are already assigned to a selected department.");
+  if(prior)tx.create(ref.collection("history").doc(prior.requestId),prior);
+  tx.set(ref,{requestId,requesterUid:uid,requesterName:m.displayName,preferences:departments.map(v=>({id:v.id,name:v.data().name||"Department"})),reason,status:"pending",submittedAt:stamp()});audit(tx,uid,uid,"department.request.submit",{requestId});
+ });return {ok:true,requestId};
+});
+exports.withdrawDepartmentRequest=onCall(options,async req=>{
+ const uid=verifiedUid(req),requestId=id(req.data?.requestId),ref=requestRef(uid);
+ await db.runTransaction(async tx=>{const m=(await tx.get(db.doc("members/"+uid))).data(),record=(await tx.get(ref)).data();if(!eligibleMember(m))throw new HttpsError("permission-denied","Account unavailable.");validated(()=>validateCurrentRequest(record,requestId));tx.update(ref,{status:"withdrawn",reviewedAt:stamp(),reviewedBy:uid,reviewNote:"Withdrawn by requester."});audit(tx,uid,uid,"department.request.withdraw",{requestId});});return {ok:true};
+});
+exports.reviewDepartmentRequest=onCall(options,async req=>{
+ const actor=await owner(req),d=req.data||{},uid=id(d.uid),requestId=id(d.requestId),decision=d.decision,note=clean(d.note,2000),departmentId=decision==="approved"?id(d.departmentId):"",ref=requestRef(uid);
+ await db.runTransaction(async tx=>{await checkOwner(tx,actor);const memberRef=db.doc("members/"+uid),m=(await tx.get(memberRef)).data(),record=(await tx.get(ref)).data();validated(()=>validateDepartmentDecision(record,requestId,decision,departmentId));if(decision==="approved"&&!eligibleMember(m))throw new HttpsError("failed-precondition","Requester is no longer eligible. Departed members cannot be assigned.");
+  let approvedDepartment=null;if(decision==="approved"){const deptRef=db.doc("departments/"+departmentId),dept=(await tx.get(deptRef)).data();if(!dept)bad("The requested department no longer exists. Decline or select another requested department.");const members=[...new Set([...(dept.members||[]),uid])];if(members.length>100)bad("Department membership is at capacity (100). Choose another department.");const existing=await tx.get(db.collection("departments").where("members","array-contains",uid).limit(201));if(existing.size>200)bad("Review existing department memberships before placing this member.");const labels=[...new Set([...(m.departments||[]),...existing.docs.map(v=>v.data().name||"Department"),dept.name||"Department"])];
+   // Membership is authoritative on the department record; profile/directory labels are synchronized here.
+   tx.update(deptRef,{members,updatedAt:stamp()});tx.update(memberRef,{departments:labels,updatedAt:stamp()});if(m.status==="active")tx.set(db.doc("directory/"+uid),{displayName:m.displayName,staffId:m.staffId,positions:m.positions||[],departments:labels});approvedDepartment={id:departmentId,name:dept.name||"Department"};
+  }
+  tx.update(ref,{status:decision,reviewedBy:actor,reviewedAt:stamp(),reviewNote:note,approvedDepartment});audit(tx,actor,uid,"department.request."+decision,{requestId,departmentId});
+ });return {ok:true};
+});
+exports.deleteStaffAccount=onCall({...options,timeoutSeconds:120},async req=>{
+ const actor=await owner(req),d=req.data||{},uid=id(d.uid),reason=clean(d.reason,8000);if(d.confirmation!=="DELETE"||typeof d.expectedStaffId!=="string")bad("Complete the deletion confirmation.");if(!recentlyAuthenticated(req.auth.token.auth_time))throw new HttpsError("failed-precondition","For account deletion, sign out and sign in again, then retry within 15 minutes.");
+ const memberRef=db.doc("members/"+uid),ref=requestRef(uid);
+ // Revoke all workspace access first. Retain the person as a separated archival record; Auth deletion is retryable.
+ const result=await db.runTransaction(async tx=>{await checkOwner(tx,actor);const m=(await tx.get(memberRef)).data();const needsDelete=validated(()=>canDeleteAccount(actor,uid,m));if(m.staffId!==d.expectedStaffId)bad("Account identity changed. Refresh and confirm again.");if(!needsDelete)return "deleted";if(m.accountDeletionState==="pending")return "pending";
+  const [leads,members,request]=await Promise.all([tx.get(db.collection("departments").where("lead","==",uid).limit(1)),tx.get(db.collection("departments").where("members","array-contains",uid).limit(201)),tx.get(ref)]);
+  if(!leads.empty)bad("Reassign this person's department leadership in Departments before deleting their account.");if(members.size>200)bad("Too many department memberships. Remove memberships manually before retrying.");
+  for(const dep of members.docs)tx.update(dep.ref,{members:dep.data().members.filter(v=>v!==uid),updatedAt:stamp()});
+  tx.update(memberRef,{status:"separated",roles:["staff"],permissions:[],positions:[],departments:[],accountDeletionState:"pending",updatedAt:stamp()});tx.delete(db.doc("directory/"+uid));if(request.data()?.status==="pending")tx.update(ref,{status:"cancelled",reviewedBy:actor,reviewedAt:stamp(),reviewNote:"Account removed."});
+  tx.create(db.collection("personnelCases").doc(uid).collection("actions").doc(),{action:"delete-account",reason,previousStatus:m.status,nextStatus:"separated",actorUid:actor,at:stamp(),source:"trusted-callable"});audit(tx,actor,uid,"staff.delete.request",{previousStatus:m.status});return "pending";
+ });if(result==="deleted")return {ok:true};
+ try{await auth.deleteUser(uid)}catch(e){if(e.code!=="auth/user-not-found")throw new HttpsError("internal","Workspace access was revoked, but login deletion could not be confirmed. Retry account deletion; do not create another account yet.");}
+ await db.runTransaction(async tx=>{const m=(await tx.get(memberRef)).data();if(m?.accountDeletionState==="deleted")return;if(m?.accountDeletionState!=="pending"||m.status!=="separated")throw new HttpsError("failed-precondition","Account deletion needs authorized recovery review.");tx.update(memberRef,{accountDeletionState:"deleted",accountDeletedAt:stamp(),updatedAt:stamp()});audit(tx,actor,uid,"staff.delete.complete");});return {ok:true};
+});
 exports.saveOnboardingTemplate=onCall(options,async req=>{
  const actor=await owner(req),d=req.data||{},name=clean(d.name,150),packet=validated(()=>validatePacket(d.packet));if(!packet)bad("Choose a packet.");
  const ref=db.collection("onboardingTemplates").doc();await db.runTransaction(async tx=>{await checkOwner(tx,actor);tx.create(ref,{name,packet,createdAt:stamp(),createdBy:actor});audit(tx,actor,ref.id,"onboarding.template.create")});return {id:ref.id};

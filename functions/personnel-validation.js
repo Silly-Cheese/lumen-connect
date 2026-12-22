@@ -1,0 +1,8 @@
+'use strict';
+function eligibleMember(member){return !!member&&['active','onboarding'].includes(member.status)&&!member.accountDeletionState}
+function validatePreferences(values){if(!Array.isArray(values)||!values.length||values.length>3||values.some(v=>typeof v!=='string'||!v.length||v.length>128||v.includes('/')||v==='.'||v==='..')||new Set(values).size!==values.length)throw Error('Choose one to three distinct departments.');return values;}
+function validateCurrentRequest(record,requestId){if(!record||record.status!=='pending'||record.requestId!==requestId)throw Error('This request is no longer pending or has changed. Refresh before continuing.');return record;}
+function validateDepartmentDecision(record,requestId,decision,departmentId){validateCurrentRequest(record,requestId);if(!['approved','declined'].includes(decision))throw Error('Choose an approval or decline decision.');if(decision==='approved'&&!record.preferences.some(v=>v.id===departmentId))throw Error('Choose one of the departments requested by the member.');}
+function canDeleteAccount(actor,uid,member){if(!member||actor===uid||member.roles?.includes('owner'))throw Error('The owner account and your own account cannot be deleted here.');if(!['active','onboarding','suspended','separated'].includes(member.status))throw Error('Account unavailable.');return member.accountDeletionState!=='deleted';}
+function recentlyAuthenticated(authTime,now=Date.now()){return Number.isFinite(authTime)&&authTime*1000<=now+60000&&now-authTime*1000<=15*60*1000;}
+module.exports={eligibleMember,validatePreferences,validateCurrentRequest,validateDepartmentDecision,canDeleteAccount,recentlyAuthenticated};
