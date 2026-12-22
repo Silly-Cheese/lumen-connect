@@ -9,4 +9,4 @@ jobs:
         with:
           node-version: '22'
       - run: node scripts/check.cjs
-      - run: node --test scripts/onboarding-test.cjs scripts/personnel-workflow-test.cjs scripts/digital-packets-test.cjs scripts/onboarding-ui-test.cjs
+      - run: node --test scripts/onboarding-test.cjs scripts/personnel-workflow-test.cjs scripts/digital-packets-test.cjs scripts/onboarding-ui-test.cjs scripts/paperwork-print-test.cjs
