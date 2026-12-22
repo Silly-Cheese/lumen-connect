@@ -49,3 +49,7 @@ Do not use real confidential organizational information until access-control tes
 - [ ] In staging, test owner-only deletion of a draft/published modern course and a legacy course; confirm typed confirmation, reason and impact acknowledgment, stale rejection, direct-write denial and retained archive/audit.
 - [ ] Delete a disposable course with pending/passed/failed assignments and active/paused/completed/onboarding schedules. Confirm assignment content, submissions, check results, grades and transcripts persist, schedule history remains readable, all linked schedules are disabled, and new/reenabled schedules for deleted courses are rejected.
 - [ ] Confirm a concurrent schedule run or creation cannot release a new assignment after course deletion. Confirm standing onboarding requirements and existing training obligations behave as intended. Verify owner-only controls on mobile and desktop.
+
+## Release 5.4 — invitation form guidance
+- [ ] Open Digital packet masters independently; verify draft review, cancellation, actual approval reference, authorization, publishing and revision switching. Confirm no individual information is requested there.
+- [ ] Verify Invite staff disables submission while the selected master is unapproved, unavailable or being revised. Publish a test master, confirm director particulars appear, and test required-field messages and callable errors in the persistent footer. Confirm a successful invitation and setup-email failure recovery in staging.
