@@ -57,3 +57,7 @@ Do not use real confidential organizational information until access-control tes
 ## Release 5.5 — owner's own paperwork
 - [ ] In staging, assign a published Director or Volunteer packet to an active owner from My paperwork. Confirm owner permissions/status unchanged and access to sign each form in both onboarding and staff account views.
 - [ ] Verify a second owner cannot assign/reissue the first owner's packet, self-review is rejected, and an independently authorized second owner can review/countersign a fully signed packet without accessing account or authority controls. Verify correction preserves prior records and an existing approved packet cannot be overwritten.
+
+## Release 5.6 — account paperwork dialog scrolling
+- [ ] At desktop and phone viewport sizes, open Account & paperwork for a user with no packet. Select Director, expand the long packet editor, and verify mouse-wheel, keyboard and touch scrolling reaches appointment fields and the assignment button. The title and Close button must remain reachable.
+- [ ] Open an assigned packet, review and sign a form, and expand review/reissue forms. Verify the scrolling area expands with content, the body scrolls without clipping and closing the dialog restores the normal page.
