@@ -93,20 +93,20 @@ exports.saveOnboardingTemplate=onCall(options,async req=>{
  const ref=db.collection("onboardingTemplates").doc();await db.runTransaction(async tx=>{await checkOwner(tx,actor);tx.create(ref,{name,packet,createdAt:stamp(),createdBy:actor});audit(tx,actor,ref.id,"onboarding.template.create")});return {id:ref.id};
 });
 exports.assignOnboardingPacket=onCall(options,async req=>{
- const actor=await owner(req),uid=id(req.data?.uid);
+ const actor=await owner(req),uid=id(req.data?.uid),self=uid===actor;if(self&&req.data?.packet?.digitalMaster!==true)bad("Self-assignment requires an authorized digital master.");
  await db.runTransaction(async tx=>{await checkOwner(tx,actor);const ref=db.doc("members/"+uid),m=(await tx.get(ref)).data(),prior=await tx.get(packetRef(uid)),packet=await resolvePacket(req.data?.packet,r=>tx.get(r));if(!packet)bad("Choose required paperwork.");
-  if(uid===actor||!m||m.roles?.includes("owner")||!["active","onboarding"].includes(m.status)||prior.exists)throw new HttpsError("failed-precondition","Available only for eligible members without an existing packet.");
-  tx.create(packetRef(uid),packetValue(packet,actor));tx.update(ref,{packetRequired:true,updatedAt:stamp()});audit(tx,actor,uid,"onboarding.packet.assign",{packetType:packet.type});
+  if(!m||(!self&&m.roles?.includes("owner"))||!["active","onboarding"].includes(m.status)||prior.exists)throw new HttpsError("failed-precondition","Available only for eligible members without an existing packet.");
+  tx.create(packetRef(uid),packetValue(packet,actor));if(!self)tx.update(ref,{packetRequired:true,updatedAt:stamp()});audit(tx,actor,uid,"onboarding.packet.assign",{packetType:packet.type,selfAssigned:self});
  });return {ok:true};
 });
 // Correct an issued pending packet without replacing any prior signatures or review records.
 exports.reissueOnboardingPacket=onCall(options,async req=>{
  const actor=await owner(req),d=req.data||{},uid=id(d.uid),reason=clean(d.reason,2000),ref=packetRef(uid);
- if(uid===actor||d.packet?.digitalMaster!==true)bad("Select an authorized digital master for reissue.");
+ if(d.packet?.digitalMaster!==true)bad("Select an authorized digital master for reissue.");
  await db.runTransaction(async tx=>{await checkOwner(tx,actor);const member=(await tx.get(db.doc("members/"+uid))).data(),prior=(await tx.get(ref)).data(),packet=await resolvePacket(d.packet,r=>tx.get(r));
-  if(!["active","onboarding"].includes(member?.status)||member.roles?.includes("owner")||prior?.status!=="pending"||prior.attempt!==d.expectedAttempt)throw new HttpsError("failed-precondition","Only the current pending packet is eligible for reissue.");
+  if(!["active","onboarding"].includes(member?.status)||(member.roles?.includes("owner")&&uid!==actor)||prior?.status!=="pending"||prior.attempt!==d.expectedAttempt)throw new HttpsError("failed-precondition","Only the current pending packet is eligible for reissue.");
   tx.create(ref.collection("assignmentHistory").doc(String(prior.attempt)),{...prior,supersededAt:stamp(),supersededBy:actor,reissueReason:reason});
-  tx.set(ref,{...packetValue(packet,actor),attempt:prior.attempt+1,reissueReason:reason});audit(tx,actor,uid,"onboarding.packet.reissue",{priorAttempt:prior.attempt,attempt:prior.attempt+1,reason});
+  tx.set(ref,{...packetValue(packet,actor),attempt:prior.attempt+1,reissueReason:reason});audit(tx,actor,uid,"onboarding.packet.reissue",{priorAttempt:prior.attempt,attempt:prior.attempt+1,reason,selfReissued:uid===actor});
  });return {ok:true};
 });
 exports.signOnboardingForm=onCall(options,async req=>{

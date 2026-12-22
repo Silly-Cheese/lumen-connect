@@ -52,3 +52,6 @@ Owners can delete current or legacy courses from Course library. Deletion requir
 
 ### Invitation workflow (5.4)
 The Staff accounts toolbar includes **Digital packet masters**. Review and publish the Director or Volunteer master using its actual authorization reference independently of any invitation. The invitation form displays draft/loading/editing blockers beside its Create button and reveals individual appointment fields only after the selected master is approved. Required-field and callable errors stay visible in the footer. The underlying authorization and issuance checks are unchanged.
+
+### Owner's own digital paperwork (5.5)
+An active technical owner may open Staff accounts → My paperwork (or Onboarding) to assign an authorized native digital master to themselves. The owner signs through the same verified-account process as other members, and can correct/reissue a pending packet with prior records preserved. No membership status, permissions or existing workspace access is changed. Self-review and self-countersigning remain prohibited; another independently authorized active owner can access the packet through Staff accounts → Review paperwork, without accessing the other owner's identity or permissions editor. Only one current packet can be assigned per account.
