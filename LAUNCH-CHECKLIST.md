@@ -70,3 +70,8 @@ Do not use real confidential organizational information until access-control tes
 - [ ] Preview a complete Director and Volunteer packet and an individual form; verify brand styling, document index, page headers/footers, pagination, long wording and disclosure flow, complete signature metadata and no content clipping.
 - [ ] Print/save as PDF in Chrome and verify every page, including first/last, original wording, review mode, authorization, countersignature, conflict handling and metadata. Test long custom forms and multi-page disclosures; browser margin-box support varies.
 - [ ] Export a fully signed pending packet and a historical individual form. Confirm pending/approved/self-certified distinctions and historical reference/attempt, with no current packet wording substituted. Verify readable text export and secure handling.
+
+## Release 5.9 — account creation visibility
+- [ ] In staging, reconcile actual Auth identities, staff profiles, missing logins and Auth-only logins; verify exact email lookup and owner-only access, including restricted other-owner details.
+- [ ] Invite a test account, verify visible account creation receipt and separate email-request outcome; simulate email failure and report-write failure and confirm the created account persists with a clear recovery path. Verify current email verification/last sign-in and that setup email status is never represented as delivery.
+- [ ] Check custom-domain sign-in and password setup email workflow. Confirm Firebase Authentication's application domain/template configuration separately from GitHub Pages. Existing unknown email histories must remain marked unknown.

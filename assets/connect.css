@@ -97,3 +97,17 @@
 @media(max-width:800px){.ops-dialog.staff-account-dialog[open]{height:100dvh;max-height:100dvh}.staff-account-dialog>.ops-form{scrollbar-gutter:auto}}
 
 .paper-export-actions{display:flex;flex-wrap:wrap;gap:10px;align-items:center}.paper-export-actions button{flex:1 1 210px}
+
+/* Account reconciliation and durable invitation result. */
+.staff-inventory,.staff-invite-result{margin:0 0 16px;padding:16px 18px;display:grid;gap:10px}
+.staff-inventory h3,.staff-inventory h4,.staff-inventory p,.staff-invite-result h3,.staff-invite-result p{margin:0}
+.staff-invite-result[hidden]{display:none!important}.staff-invite-result{border-left:4px solid #47765c}
+.staff-invite-result-actions{display:flex;gap:8px;flex-wrap:wrap}
+.staff-inventory-metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.staff-inventory-metrics>div{padding:10px 12px;background:#f4f7fa;border:1px solid var(--line);border-radius:7px;display:grid;gap:4px}
+.staff-inventory-metrics strong{font-size:22px;color:var(--navy)}
+.staff-inventory-metrics small{font-size:12px;color:var(--muted)}
+.staff-orphan-list{display:grid;gap:8px;background:#fff7ed;border:1px solid #e5d4bc;border-radius:8px;padding:12px}
+.staff-orphan-row{display:grid;gap:3px;padding:10px;background:white;border:1px solid #e2d8cd;border-radius:7px;overflow-wrap:anywhere}
+.staff-login-status{color:#234e64!important;font-weight:650}.staff-email-status{overflow-wrap:anywhere}
+@media(max-width:600px){.staff-inventory-metrics{grid-template-columns:1fr}.staff-invite-result-actions button{flex:1 1 auto}}

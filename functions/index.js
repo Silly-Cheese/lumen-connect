@@ -45,6 +45,39 @@ exports.staffAccountDetails=onCall(options,async req=>{
  if(!m||m.roles?.includes("owner")&&uid!==actor)throw new HttpsError("permission-denied","Account unavailable.");
  const u=await auth.getUser(uid);return {email:u.email||"",verified:u.emailVerified,disabled:u.disabled,lastSignIn:u.metadata.lastSignInTime||null};
 });
+// Owner-only reconciliation of actual Authentication logins with institutional membership.
+const invitationRef=uid=>db.doc("staffInvitationStatus/"+uid);
+function identityInfo(u){return {uid:u.uid,email:u.email||"",displayName:u.displayName||"",verified:!!u.emailVerified,disabled:!!u.disabled,createdAt:u.metadata?.creationTime||null,lastSignIn:u.metadata?.lastSignInTime||null}}
+function isoTime(t){try{const d=t?.toDate?.()??(typeof t==="number"?new Date(t):null);return d&&Number.isFinite(+d)?d.toISOString():null}catch{return null}}
+function invitationInfo(v){if(!v)return null;return {outcome:v.outcome,purpose:v.purpose,errorCode:v.errorCode||"",recordedAt:isoTime(v.recordedAt),source:"owner-client-report"}}
+async function getMany(paths){const result=[];for(let i=0;i<paths.length;i+=100){const refs=paths.slice(i,i+100).map(path=>db.doc(path));result.push(...await db.getAll(...refs))}return result}
+exports.staffLoginInventory=onCall({...options,timeoutSeconds:120},async req=>{
+ const actor=await owner(req),d=req.data||{};if(!Array.isArray(d.uids)||d.uids.length>300)bad("Provide up to 300 staff record IDs.");const ids=[...new Set(d.uids.map(id))];
+ const memberSnaps=await getMany(ids.map(uid=>"members/"+uid)),members=new Map(memberSnaps.filter(s=>s.exists).map(s=>[s.id,s.data()]));
+ const eligible=ids.filter(uid=>members.has(uid)&&(!members.get(uid).roles?.includes("owner")||uid===actor)),found=new Map();
+ for(let i=0;i<eligible.length;i+=100){const result=await auth.getUsers(eligible.slice(i,i+100).map(uid=>({uid})));for(const u of result.users)found.set(u.uid,u)}
+ const invitationSnaps=await getMany(eligible.map(uid=>"staffInvitationStatus/"+uid)),invites=new Map(invitationSnaps.filter(s=>s.exists).map(s=>[s.id,invitationInfo(s.data())]));
+ const identities=ids.filter(uid=>members.has(uid)).map(uid=>!eligible.includes(uid)?{uid,restricted:true}:found.has(uid)?{...identityInfo(found.get(uid)),exists:true,invitation:invites.get(uid)||null}:{uid,exists:false,invitation:invites.get(uid)||null});
+ // Check exact member documents for Authentication users outside the visible staff page,
+ // rather than incorrectly marking profiles beyond the application's list limit as orphaned.
+ const scan=await auth.listUsers(500),unknown=scan.users.filter(u=>!members.has(u.uid)),outside=await getMany(unknown.filter(u=>typeof u.uid==="string"&&u.uid.length<=128&&!u.uid.includes("/")).map(u=>"members/"+u.uid)),existing=new Set(outside.filter(s=>s.exists).map(s=>s.id));
+ const authOnly=unknown.filter(u=>!existing.has(u.uid)).map(identityInfo);
+ return {identities,authOnly,authScanned:scan.users.length,authScanLimited:!!scan.pageToken};
+});
+exports.lookupStaffLogin=onCall(options,async req=>{
+ const actor=await owner(req),email=clean(req.data?.email,254).toLowerCase();if(!/^\S+@\S+\.\S+$/.test(email))bad("Enter a valid email address.");
+ let u;try{u=await auth.getUserByEmail(email)}catch(e){if(e.code==="auth/user-not-found")return {found:false};throw new HttpsError("unavailable","Unable to check Authentication. No conclusion can be drawn.")}
+ const m=(await db.doc("members/"+u.uid).get()).data();if(m?.roles?.includes("owner")&&u.uid!==actor)return {found:true,restricted:true,hasProfile:true};
+ const v=(await invitationRef(u.uid).get()).data();return {found:true,identity:identityInfo(u),hasProfile:!!m,status:m?.status||null,accountDeletionState:m?.accountDeletionState||null,invitation:invitationInfo(v)};
+});
+exports.recordStaffSetupEmailAttempt=onCall(options,async req=>{
+ const actor=await owner(req),d=req.data||{},uid=id(d.uid),email=clean(d.email,254).toLowerCase();if(!["requested","failed"].includes(d.outcome)||!["setup","reset"].includes(d.purpose))bad("Invalid email request report.");
+ const u=await auth.getUser(uid);if((u.email||"").toLowerCase()!==email)bad("Authentication email changed. Refresh before recording an email request.");
+ const errorCode=d.outcome==="failed"?(typeof d.errorCode==="string"&&/^auth\/[a-z0-9-]{1,100}$/.test(d.errorCode)?d.errorCode:"unknown"):"";
+ await db.runTransaction(async tx=>{await checkOwner(tx,actor);const m=(await tx.get(db.doc("members/"+uid))).data();if(!m||m.accountDeletionState==="deleted"||m.status==="separated"||(m.roles?.includes("owner")&&uid!==actor))throw new HttpsError("permission-denied","Staff account unavailable.");
+  tx.set(invitationRef(uid),{outcome:d.outcome,purpose:d.purpose,errorCode,recordedAt:stamp(),reportedBy:actor,source:"owner-client-report"});audit(tx,actor,uid,"staff.email.request.report",{outcome:d.outcome,purpose:d.purpose,errorCode,source:"owner-client-report"});
+ });return {ok:true};
+});
 const {eligibleMember,validatePreferences,validateCurrentRequest,validateDepartmentDecision,canDeleteAccount,recentlyAuthenticated}=require("./personnel-validation");
 const requestRef=uid=>db.doc("departmentRequests/"+uid);
 function verifiedUid(req){if(!req.auth?.token.email_verified)throw new HttpsError("unauthenticated","Verified account required.");return req.auth.uid}
