@@ -75,3 +75,9 @@ Do not use real confidential organizational information until access-control tes
 - [ ] In staging, reconcile actual Auth identities, staff profiles, missing logins and Auth-only logins; verify exact email lookup and owner-only access, including restricted other-owner details.
 - [ ] Invite a test account, verify visible account creation receipt and separate email-request outcome; simulate email failure and report-write failure and confirm the created account persists with a clear recovery path. Verify current email verification/last sign-in and that setup email status is never represented as delivery.
 - [ ] Check custom-domain sign-in and password setup email workflow. Confirm Firebase Authentication's application domain/template configuration separately from GitHub Pages. Existing unknown email histories must remain marked unknown.
+
+## Release 6.0 — bulk invitations
+- Deploy Functions (including `previewStaffInvites`) before using the updated staff workspace. Verify the owner can open Bulk invite and non-owners cannot call the preview.
+- Test with a small authorized non-production batch: pasted spreadsheet data, CSV import, same-email duplicates, existing/orphan login, stale digital master, individually named director forms, distinct seats and opt-in permissions. Confirm preview does not create anything; confirm only ready rows are created.
+- Verify requested/failed email status in the reconciliation register, stop-after-current behavior, results CSV, and recovery after interrupted or ambiguous requests. Confirm email delivery independently and do not resend blind.
+- Run `node --test scripts/bulk-invite-test.cjs scripts/personnel-workflow-test.cjs` in addition to the source checks. Live Firebase and browser acceptance remain separate.
