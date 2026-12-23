@@ -1,4 +1,4 @@
-import {mountPaperwork} from "./onboarding-paperwork.js?v=5.8";
+import {mountPaperwork} from "./onboarding-paperwork.js?v=6.0";
 import {auth,db,collection,doc,getDocs,getDoc,query,where,limit,addDoc,updateDoc,setDoc,serverTimestamp} from "./firebase.js";
 const el=(t,v,c)=>{const n=document.createElement(t);if(v!==undefined)n.textContent=v;if(c)n.className=c;return n};
 const button=(t,f)=>{const b=el("button",t,"secondary");b.type="button";b.onclick=f;return b};

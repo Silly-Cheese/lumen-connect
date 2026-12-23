@@ -28,10 +28,31 @@ exports.publishDigitalPacketMaster=onCall(options,async req=>{
  const actor=await owner(req),d=req.data||{},type=digitalType(d.type),ref=masterRef(type);if(d.authorized!==true)bad("Confirm authorized approval of the complete native digital master.");const expected=whole(d.expectedRevision,0,100000);return db.runTransaction(async tx=>{await checkOwner(tx,actor);const old=(await tx.get(ref)).data();if((old?.revision||0)!==expected)throw new HttpsError("aborted","Digital master changed; refresh and review the current version.");const master=validated(()=>makeMaster(type,d.bodies,expected+1,d.approvalReference));const record={...master,approvedBy:actor,approvedAt:stamp()};tx.create(ref.collection("versions").doc(String(master.revision)),record);tx.set(ref,record);audit(tx,actor,type,"onboarding.master.publish",{revision:master.revision});return {revision:master.revision};});
 });
 function packetValue(packet,actor){return {...packet,attempt:1,status:"pending",signedCount:0,assignedBy:actor,assignedAt:stamp(),reviewNote:""}}
+function staffProvisionInput(d){
+ const email=clean(d.email,254).toLowerCase(),name=clean(d.name,150);
+ if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||d.password!==undefined)bad("Use invitation-based account creation with a valid email.");
+ return {email,name,p:perms(d.permissions||[]),pos:positions(d.positions||[])};
+}
+// Read-only, owner-only preview. Every create still separately rechecks owner and packet revision.
+exports.previewStaffInvites=onCall({...options,timeoutSeconds:120},async req=>{
+ await owner(req);const rows=req.data?.invites;if(!Array.isArray(rows)||rows.length<1||rows.length>25)bad("Provide 1–25 invitations.");
+ const counts=new Map();for(const row of rows){if(typeof row?.email==="string"){const e=row.email.trim().toLowerCase();counts.set(e,(counts.get(e)||0)+1)}}
+ async function preview(d,index){
+  try{
+   if(!d||typeof d!=="object")bad("Invalid recipient.");
+   const {email}=staffProvisionInput(d);
+   if(counts.get(email)>1)bad("Duplicate email in this batch. Keep only one recipient.");
+   if(d.packet?.type!=="none"&&!d.packet?.digitalMaster)bad("Bulk invitations require a published digital master or no packet.");
+   await resolvePacket(d.packet);
+   let u;try{u=await auth.getUserByEmail(email)}catch(e){if(e.code==="auth/user-not-found")return {index,status:"ready",message:"No existing login found. Ready to create."};return {index,status:"unknown",message:"Authentication lookup unavailable; do not create until checked."}}
+   const m=(await db.doc("members/"+u.uid).get()).data();
+   return {index,status:"existing",message:m?"Login and staff profile already exist. Skipped.":"Login exists without a staff profile. Inspect Authentication; skipped."};
+  }catch(e){return {index,status:e instanceof HttpsError&&e.code==="invalid-argument"?"invalid":"unknown",message:e instanceof HttpsError&&e.code==="invalid-argument"?e.message:"Validation unavailable; review before retrying."}}
+ }
+ const results=[];for(let i=0;i<rows.length;i+=5)results.push(...await Promise.all(rows.slice(i,i+5).map((d,j)=>preview(d,i+j))));return {results};
+});
 exports.createStaff=onCall(options,async req=>{
- const actor=await owner(req),d=req.data||{},email=clean(d.email,254).toLowerCase(),name=clean(d.name,150);
- if(!/^\S+@\S+\.\S+$/.test(email)||d.password!==undefined)bad("Use invitation-based account creation with a valid email.");
- const p=perms(d.permissions||[]),pos=positions(d.positions||[]);await resolvePacket(d.packet);
+ const actor=await owner(req),d=req.data||{},{email,name,p,pos}=staffProvisionInput(d);await resolvePacket(d.packet);
  let u;try{u=await auth.createUser({email,password:randomBytes(48).toString("base64url")+"aA1!",displayName:name,emailVerified:false})}catch(e){throw new HttpsError("failed-precondition",e.code==="auth/email-already-exists"?"Account email already exists.":"Account creation failed.")}
  try{await db.runTransaction(async tx=>{await checkOwner(tx,actor);const packet=await resolvePacket(d.packet,ref=>tx.get(ref));
   tx.create(db.doc("members/"+u.uid),{displayName:name,staffId:"LC-"+u.uid,status:"onboarding",roles:["staff"],permissions:p,positions:pos,departments:[],serviceType:"volunteer",packetRequired:!!packet,createdAt:stamp(),updatedAt:stamp()});

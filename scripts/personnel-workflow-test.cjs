@@ -129,3 +129,18 @@ test('email request report is authorized, matched to current identity and not as
  let data=await x.call('staffLoginInventory','owner',{uids:['new']});assert.equal(data.identities[0].invitation.outcome,'requested');assert.equal(data.identities[0].invitation.source,'owner-client-report');assert.equal(data.identities[0].verified,false);assert.equal(data.identities[0].lastSignIn,null);
  await x.call('recordStaffSetupEmailAttempt','owner',{...payload,outcome:'failed',errorCode:'auth/unauthorized-domain'});data=await x.call('staffLoginInventory','owner',{uids:['new']});assert.equal(data.identities[0].invitation.errorCode,'auth/unauthorized-domain');assert.equal(data.identities[0].invitation.outcome,'failed');assert.equal(data.identities[0].exists,true);
 });
+
+test("bulk invite preview is read-only, owner-only, bounded, detects existing and orphan logins, duplicates, bad data and stale masters",async()=>{
+ const x=setup(),{seed}=require('../functions/digital-packets');
+ x.users.set("orphan",{email:"orphan@example.test"});
+ await x.call("publishDigitalPacketMaster","owner",{type:"volunteer",bodies:seed("volunteer").map(f=>f.body),authorized:true,approvalReference:"Example authorization",expectedRevision:0});
+ const valid={type:"volunteer",digitalMaster:true,revision:1,issueConfirmed:true,particulars:{legalName:"Test Recipient",legalEntity:"Example Foundation"}};
+ const row=(email,extras={})=>({name:"Test Recipient",email,permissions:[],positions:[],packet:valid,...extras});
+ const invites=[row("fresh@example.test"),row("old@example.test"),row("orphan@example.test"),row("dup@example.test"),row("DUP@example.test"),row("not-an-email"),row("stale@example.test",{packet:{...valid,revision:2}}),row("no-packet@example.test",{packet:{type:"none"}}),row("bad-perms@example.test",{permissions:["owner"]})];
+ const prior=JSON.stringify([...x.records]),users=JSON.stringify([...x.users]);
+ await assert.rejects(x.call("previewStaffInvites","new",{invites}),/owner required/);
+ await assert.rejects(x.call("previewStaffInvites","owner",{invites:Array(26).fill(invites[0])}),/1–25/);
+ const {results}=await x.call("previewStaffInvites","owner",{invites});
+ assert.deepEqual(Array.from(results,r=>r.status),["ready","existing","existing","invalid","invalid","invalid","invalid","ready","invalid"]);
+ assert.match(results[2].message,/without a staff profile/);assert.equal(JSON.stringify([...x.records]),prior);assert.equal(JSON.stringify([...x.users]),users);
+});
