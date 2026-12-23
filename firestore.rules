@@ -183,6 +183,7 @@ service cloud.firestore {
   }
   // Signed paperwork is separate from personnel summaries; access is owner or own eligible account only.
   match /digitalPacketMasters/{type}{allow read,write: if false; match /versions/{version}{allow read,write: if false;}}
+  match /staffInvitationStatus/{uid}{allow read,write: if false;}
   match /onboardingTemplates/{id}{allow read: if owner(); allow write: if false;}
   match /onboardingPackets/{uid}{
    allow get: if owner() || (learning() && request.auth.uid==uid);
