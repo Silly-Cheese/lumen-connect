@@ -72,7 +72,7 @@ exports.createStaffWithPin=onCall(options,async req=>{
   tx.create(db.doc("onboarding/"+u.uid),{instructions:"Welcome to Lumen Connect. Review your assigned paperwork, instructions and Academy training. Organizational service is voluntary and uncompensated until further notice. Ask your onboarding coordinator about any questions before signing.",requirements:packet?"Complete every assigned form online.\nComplete assigned Academy training.\nAwait authorized personnel review.":"Complete assigned Academy training and any additional requirements from your coordinator.",manager:actor,updatedAt:stamp()});
   if(packet)tx.create(packetRef(u.uid),packetValue(packet,actor));tx.create(activationRef(u.uid),{...issued.record,issuedBy:actor,issuedAt:stamp()});audit(tx,actor,u.uid,"provision.staff",{permissions:p,packetType:packet?.type||"none"});
  })}catch(e){try{await auth.deleteUser(u.uid)}catch{}throw new HttpsError("internal","Provisioning failed; inspect Authentication for an orphan account before retrying.")}
- return {uid:u.uid,activationKey:issued.key,expiresAt:issued.record.expiresAt};
+ return {uid:u.uid,activationKey:issued.key,pinIssued:true,expiresAt:null};
 });
 exports.staffAccountDetails=onCall(options,async req=>{
  const actor=await owner(req),uid=id(req.data?.uid),m=(await db.doc("members/"+uid).get()).data();
@@ -96,7 +96,7 @@ exports.setStaffActivationPin=onCall(options,async req=>{
  await auth.revokeRefreshTokens(uid);
  const current=await auth.getUser(uid);const claims={...(current.customClaims||{})};delete claims.lumenPinActivated;await auth.setCustomUserClaims(uid,claims);
  await db.runTransaction(async tx=>{await checkOwner(tx,actor);const m=(await tx.get(memberRef)).data(),v=(await tx.get(ref)).data();if(m?.status!=="onboarding"||m.activationState!=="pending"||v?.salt!==issued.record.salt||v.state!=="issuing")throw activationUnavailable();tx.set(ref,{...issued.record,issuedBy:actor,issuedAt:stamp()})});
- return {activationKey:issued.key,expiresAt:issued.record.expiresAt};
+ return {activationKey:issued.key,pinIssued:true,expiresAt:null};
 });
 exports.revokeStaffActivationPin=onCall(options,async req=>{
  const actor=await owner(req),uid=id(req.data?.uid),ref=activationRef(uid);

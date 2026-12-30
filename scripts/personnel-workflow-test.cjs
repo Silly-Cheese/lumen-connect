@@ -154,7 +154,7 @@ test("bulk invite preview is read-only, owner-only, bounded, detects existing an
 test("PIN provisioning and claim are one-time, private and preserve onboarding",async()=>{
  const x=setup(),r=await x.call("createStaffWithPin","owner",{name:"PIN recipient",email:"pin@example.test",activationPin:"0123",permissions:[],positions:[],packet:{type:"none"}});
  const path="staffActivationPins/"+r.uid,member="members/"+r.uid,record=x.records.get(path);
- assert.equal(x.users.get(r.uid).disabled,true);assert.equal(x.records.get(member).activationState,"pending");assert.equal(record.digest.length,64);assert.equal(record.activationPin,undefined);assert.equal(r.activationKey,"");
+ assert.equal(x.users.get(r.uid).disabled,true);assert.equal(x.records.get(member).activationState,"pending");assert.equal(record.digest.length,64);assert.equal(record.activationPin,undefined);assert.equal(r.activationKey,"");assert.equal(r.pinIssued,true);assert.equal(r.expiresAt,null);assert.equal(record.expiresAt,undefined);
  const payload={email:"pin@example.test",activationPin:"0123",password:"LongTestPassword1!",activationKey:""};
  await assert.rejects(x.tokenCall("listDepartmentChoices",r.uid,{email_verified:true},{}),/activation required/);
  await x.publicCall("claimStaffAccount",payload);
@@ -163,7 +163,7 @@ test("PIN provisioning and claim are one-time, private and preserve onboarding",
  await assert.rejects(x.publicCall("claimStaffAccount",payload),/Activation could not/);
  await assert.rejects(x.call("setStaffActivationPin","owner",{uid:r.uid,activationPin:"9876"}),/unclaimed/);
 });
-test("five failed attempts lock, owner can revoke and reset, expiry blocks, privileged key required",async()=>{
+test("five failed attempts lock, owner can revoke and reset, old expiry ignored, privileged key required",async()=>{
  const x=setup();await assert.rejects(x.call("setStaffActivationPin","old",{uid:"new",activationPin:"0123"}),/owner required/);
  const first=await x.call("setStaffActivationPin","owner",{uid:"new",activationPin:"0123"});assert.ok(first.activationKey);const ref="staffActivationPins/new";
  const claim=(pin,key)=>x.publicCall("claimStaffAccount",{email:"new@example.test",activationPin:pin,activationKey:key,password:"LongTestPassword1!"});
@@ -171,6 +171,7 @@ test("five failed attempts lock, owner can revoke and reset, expiry blocks, priv
  assert.equal(x.records.get(ref).state,"locked");await assert.rejects(claim("0123",first.activationKey),/Activation could not/);
  await x.call("revokeStaffActivationPin","owner",{uid:"new"});assert.equal(x.records.get(ref).state,"revoked");
  const next=await x.call("setStaffActivationPin","owner",{uid:"new",activationPin:"0007"});assert.notEqual(next.activationKey,first.activationKey);await assert.rejects(claim("0007",""),/Activation could not/);
- x.records.get(ref).expiresAt=Date.now()-1;await assert.rejects(claim("0007",next.activationKey),/Activation could not/);
- const third=await x.call("setStaffActivationPin","owner",{uid:"new",activationPin:"0007"});await claim("0007",third.activationKey);assert.equal(x.records.get(ref).state,"claimed");
+ x.records.get(ref).expiresAt=Date.now()-1;
+ assert.equal((await x.call("staffAccountDetails","owner",{uid:"new"})).activation.state,"ready");
+ await claim("0007",next.activationKey);assert.equal(x.records.get(ref).state,"claimed");
 });

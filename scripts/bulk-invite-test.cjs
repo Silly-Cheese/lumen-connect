@@ -19,11 +19,11 @@ test("each digital packet has its own legal name and seat, and shared permission
 });
 test("batch creates only ready rows and reconciles unconfirmed creation without email",async()=>{
  const invites=["a","b","c","d"].map(n=>({name:n,email:n+"@example.test",activationPin:"0123"})),preview=["ready","existing","ready","invalid"].map((status,index)=>({status,index})),calls=[];
- const results=await runBulkInvites(invites,preview,{create:async r=>{calls.push("create:"+r.name);if(r.name==="c")throw Error("lost response");return {uid:r.name,expiresAt:Date.now()+1000,activationKey:"private-key"}},lookup:async email=>{calls.push("lookup:"+email);return {found:true}}});
+ const results=await runBulkInvites(invites,preview,{create:async r=>{calls.push("create:"+r.name);if(r.name==="c")throw Error("lost response");return {uid:r.name,pinIssued:true,expiresAt:null,activationKey:"private-key"}},lookup:async email=>{calls.push("lookup:"+email);return {found:true}}});
  assert.deepEqual(calls,["create:a","create:c","lookup:c@example.test"]);assert.equal(results[0].status,"complete");assert.equal(results[0].activationKey,"private-key");assert.equal(results[1].account,"Skipped");assert.equal(results[2].status,"attention");assert.equal(results[3].account,"Skipped");
 });
 test("stop finishes current recipient",async()=>{
  const invites=["a","b"].map(n=>({name:n,email:n+"@example.test"})),preview=invites.map((_,index)=>({index,status:"ready"}));let stop=false,created=0;
- const results=await runBulkInvites(invites,preview,{create:async()=>{created++;stop=true;return {uid:"new",expiresAt:Date.now()+1000}},lookup:async()=>({found:false}),shouldStop:()=>stop});assert.equal(created,1);assert.equal(results[0].status,"complete");assert.equal(results[1].status,"stopped");
+ const results=await runBulkInvites(invites,preview,{create:async()=>{created++;stop=true;return {uid:"new",pinIssued:true,expiresAt:null}},lookup:async()=>({found:false}),shouldStop:()=>stop});assert.equal(created,1);assert.equal(results[0].status,"complete");assert.equal(results[1].status,"stopped");
 });
 test("bulk provisioning requires four digits",()=>{const rows=parseBulkRecipients("name,email,activation_pin\nA,a@b.test,123");assert.throws(()=>buildBulkInvites(rows,{type:"none"},[],[]),/four PIN digits/)});
