@@ -3,7 +3,7 @@ import {mountDashboard} from "./dashboard.js?v=4.0";
 import {mountRecords} from "./records.js?v=4.0";
 import {mountPeople} from "./people.js?v=6.0";
 import {mountInstitution} from "./institution.js?v=4.0";
-import {mountOperations} from "./operations.js?v=5.1";
+import {mountOperations} from "./operations.js?v=5.2";
 import {mountChat} from "./chat.js?v=4.0";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/13.5.0/firebase-functions.js";
 import {auth,db,signInWithEmailAndPassword,signOut,onAuthStateChanged,sendPasswordResetEmail,browserSessionPersistence,setPersistence,doc,getDocs,collection,onSnapshot,limit,query} from "./firebase.js";
