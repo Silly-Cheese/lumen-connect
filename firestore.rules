@@ -4,7 +4,9 @@ service cloud.firestore {
   function verified(){return request.auth != null
    && exists(/databases/$(database)/documents/members/$(request.auth.uid))
    && profile().get('activationState','legacy') != 'pending'
-   && (request.auth.token.email_verified == true || (request.auth.token.get('lumenPinActivated',false) == true && profile().get('activationState','legacy') == 'claimed'));}
+   && (request.auth.token.get('email_verified',false) == true
+    || (request.auth.token.get('lumenPinActivated',false) == true && profile().get('activationState','legacy') == 'claimed' && !('owner' in profile().roles))
+    || (request.auth.token.get('lumenOwnerProvisioned',false) == true && profile().get('activationState','legacy') == 'owner-provisioned' && profile().status == 'active' && profile().roles is list && 'owner' in profile().roles));}
   function member(){return verified() && exists(/databases/$(database)/documents/members/$(request.auth.uid));}
   function profile(){return get(/databases/$(database)/documents/members/$(request.auth.uid)).data;}
   function active(){return member() && profile().status == 'active';}

@@ -2,7 +2,7 @@
 Do not use real confidential organizational information until access-control testing passes.
 - Configure Email/Password Auth, Firestore and authorized GitHub Pages domain in lumen-connect-fffb6. Disable unrestricted Auth signup if provider configuration supports it; membership rules remain mandatory.
 - Run source checks, emulator authorization tests, then deploy rules, indexes and Functions. Confirm all three Firebase SDK CDN modules load.
-- Provision one owner, verify email, and grant only actual institutional authority using scripts/authority.cjs. Provision separate test accounts for unrelated staff, department lead/member, voter, reviewer and onboarding learner.
+- Provision one owner via trusted CLI identity claim, and grant only actual institutional authority using scripts/authority.cjs. Provision separate test accounts for unrelated staff, department lead/member, voter, reviewer and onboarding learner.
 - Verify unauthenticated and nonmember reads/writes are denied. Verify onboarding users cannot access chat, tasks or governance.
 - Verify private room isolation, sender integrity, single ballot, deadline enforcement, frozen motion, recipient-scoped instruments and no self-approval.
 - Verify department project/task isolation and assignee cannot approve another creator's task unless separately authorized.
@@ -26,7 +26,7 @@ Do not use real confidential organizational information until access-control tes
 
 ## Release 5.0 — invitation and signed paperwork acceptance
 - [ ] Deploy Functions and Firestore rules together; review owner-only packet, template, submission and review rules.
-- [ ] Invite a disposable test account with the Director packet. Confirm no administrator-chosen password, no public signup, and expected Firebase password setup email received. Exercise resend, email verification, first-entry routing and sign-out.
+- [ ] Invite a disposable test account with the Director packet. Confirm no administrator-chosen password, no public signup, and PIN activation without any email. Exercise reset/reissue, first-entry routing and sign-out.
 - [ ] Verify a second test account cannot read another member's packet, submission or review; an onboarding learner cannot write these records directly or access active-only modules.
 - [ ] Confirm conflict selection and details validation, immutable exact wording/version/signature snapshots, consent, duplicate-submit behavior, return followed by a new attempt, archived signatures, owner countersignature and signed record export.
 - [ ] Reject self-review and activation before verified identity, approved paperwork, current onboarding-plan receipt and required Academy completion. Recheck CLI activation guard.
@@ -52,7 +52,7 @@ Do not use real confidential organizational information until access-control tes
 
 ## Release 5.4 — invitation form guidance
 - [ ] Open Digital packet masters independently; verify draft review, cancellation, actual approval reference, authorization, publishing and revision switching. Confirm no individual information is requested there.
-- [ ] Verify Invite staff disables submission while the selected master is unapproved, unavailable or being revised. Publish a test master, confirm director particulars appear, and test required-field messages and callable errors in the persistent footer. Confirm a successful invitation and setup-email failure recovery in staging.
+- [ ] Verify Invite staff disables submission while the selected master is unapproved, unavailable or being revised. Publish a test master, confirm director particulars appear, and test required-field messages and callable errors in the persistent footer. Confirm a successful PIN provisioning and recovery in staging.
 
 ## Release 5.5 — owner's own paperwork
 - [ ] In staging, assign a published Director or Volunteer packet to an active owner from My paperwork. Confirm owner permissions/status unchanged and access to sign each form in both onboarding and staff account views.
@@ -73,11 +73,12 @@ Do not use real confidential organizational information until access-control tes
 
 ## Release 5.9 — account creation visibility
 - [ ] In staging, reconcile actual Auth identities, staff profiles, missing logins and Auth-only logins; verify exact email lookup and owner-only access, including restricted other-owner details.
-- [ ] Invite a test account, verify visible account creation receipt and separate email-request outcome; simulate email failure and report-write failure and confirm the created account persists with a clear recovery path. Verify current email verification/last sign-in and that setup email status is never represented as delivery.
-- [ ] Check custom-domain sign-in and password setup email workflow. Confirm Firebase Authentication's application domain/template configuration separately from GitHub Pages. Existing unknown email histories must remain marked unknown.
+- [ ] Create a test account, verify its activation receipt, PIN status and last sign-in. Confirm legacy email history is retained separately and that activated staff never see an email verification prompt.
+- [ ] Check custom-domain sign-in, PIN activation, and optional password recovery. Confirm Firebase Authentication's application domain/template configuration separately from GitHub Pages. Existing unknown email histories must remain marked unknown.
 
 ## Release 6.0 — bulk invitations
 - Deploy Functions (including `previewStaffInvites`) before using the updated staff workspace. Verify the owner can open Bulk invite and non-owners cannot call the preview.
 - Test with a small authorized non-production batch: pasted spreadsheet data, CSV import, same-email duplicates, existing/orphan login, stale digital master, individually named director forms, distinct seats and opt-in permissions. Confirm preview does not create anything; confirm only ready rows are created.
-- Verify requested/failed email status in the reconciliation register, stop-after-current behavior, results CSV, and recovery after interrupted or ambiguous requests. Confirm email delivery independently and do not resend blind.
+- Verify PIN activation status in the reconciliation register, stop-after-current behavior, results CSV, and recovery after interrupted or ambiguous requests. No email verification links are sent.
 - Run `node --test scripts/bulk-invite-test.cjs scripts/personnel-workflow-test.cjs` in addition to the source checks. Live Firebase and browser acceptance remain separate.
+

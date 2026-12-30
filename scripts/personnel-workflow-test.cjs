@@ -175,3 +175,20 @@ test("five failed attempts lock, owner can revoke and reset, old expiry ignored,
  assert.equal((await x.call("staffAccountDetails","owner",{uid:"new"})).activation.state,"ready");
  await claim("0007",next.activationKey);assert.equal(x.records.get(ref).state,"claimed");
 });
+
+test("new owner provisioning and PIN activation do not rely on email verification; untrusted accounts remain blocked",async()=>{
+ const x=setup(),owner=x.records.get("members/owner");
+ await assert.rejects(x.tokenCall("staffLoginInventory","owner",{}, {uids:["owner"]}),/owner required/);
+ owner.activationState="owner-provisioned";
+ await x.tokenCall("staffLoginInventory","owner",{lumenOwnerProvisioned:true,email_verified:false},{uids:["owner"]});
+ await x.tokenCall("listDepartmentChoices","owner",{lumenOwnerProvisioned:true,email_verified:false},{});
+ await assert.rejects(x.tokenCall("staffLoginInventory","new",{lumenOwnerProvisioned:true},{uids:["owner"]}),/owner required/);
+ await assert.rejects(x.tokenCall("listDepartmentChoices","new",{lumenOwnerProvisioned:true,email_verified:false},{}),/activation required/);
+ await assert.rejects(x.tokenCall("listDepartmentChoices","new",{email_verified:false},{}),/activation required/);
+ // A legacy verified account still uses existing credentials without a new verification request.
+ await x.tokenCall("staffLoginInventory","otherOwner",{email_verified:true},{uids:["otherOwner"]});
+});
+test("login UI contains PIN activation and no email-verification action",()=>{
+ const html=fs.readFileSync(path.resolve(__dirname,"../index.html"),"utf8"),app=fs.readFileSync(path.resolve(__dirname,"../assets/app.js"),"utf8");
+ assert.match(html,/id="continue-activation"/);assert.match(html,/id="activation"/);assert.doesNotMatch(html,/Send verification email|id="verification"/);assert.doesNotMatch(app,/sendEmailVerification|Verify your email before accessing/);
+});

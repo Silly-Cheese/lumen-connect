@@ -7,7 +7,7 @@ const db=getFirestore(),auth=getAuth(),stamp=()=>FieldValue.serverTimestamp();
 const permissions=["governance.read","governance.manage","governance.vote","executive.read","executive.issue","approvals.read","approvals.decide","channels.manage","announcements.write","tasks.assign","meetings.manage","personnel.read","personnel.manage","academy.manage","academy.grade","records.manage","reports.review","compliance.manage","audit.read"];
 const bad=m=>{throw new HttpsError("invalid-argument",m)};
 const options={region:"us-central1",maxInstances:2,timeoutSeconds:60};
-async function owner(req){if(!req.auth?.token.email_verified)throw new HttpsError("unauthenticated","Verified account required.");const s=await db.doc("members/"+req.auth.uid).get();if(s.data()?.status!=="active"||!s.data()?.roles?.includes("owner"))throw new HttpsError("permission-denied","Active owner required.");return req.auth.uid}
+async function owner(req){if(!req.auth)throw new HttpsError("unauthenticated","Authorized account required.");const m=(await db.doc("members/"+req.auth.uid).get()).data();if(m?.status!=="active"||!m.roles?.includes("owner")||!tokenIdentity(req.auth.token,m))throw new HttpsError("permission-denied","Active owner required.");return req.auth.uid}
 async function checkOwner(tx,uid){const s=await tx.get(db.doc("members/"+uid));if(s.data()?.status!=="active"||!s.data()?.roles?.includes("owner"))throw new HttpsError("permission-denied","Owner access revoked.")}
 function clean(v,n){if(typeof v!=="string"||!v.trim()||v.length>n)bad("Invalid text field.");return v.trim()}
 function perms(v){if(!Array.isArray(v)||v.some(p=>!permissions.includes(p)))bad("Unknown permission.");return [...new Set(v)]}
@@ -18,11 +18,17 @@ const pinAuth=require("./activation-pin");
 const activationRef=uid=>db.doc("staffActivationPins/"+uid);
 function issuedPin(pin,m,packet){return validated(()=>pinAuth.issue(pin,pinAuth.needsKey(m,packet)))}
 const activationUnavailable=()=>new HttpsError("failed-precondition","Activation could not be completed. Check your details or contact your administrator.");
-function authIdentity(u,m){return !!m&&m.activationState!=="pending"&&(u.emailVerified|| (m.activationState==="claimed"&&u.customClaims?.lumenPinActivated===true))}
+// PIN and trusted local owner provisioning establish identity without claiming email ownership.
+function tokenIdentity(token,m){
+ return !!m&&m.activationState!=="pending"&&(token?.email_verified===true||
+  (m.activationState==="claimed"&&!m.roles?.includes("owner")&&token?.lumenPinActivated===true)||
+  (m.activationState==="owner-provisioned"&&m.status==="active"&&m.roles?.includes("owner")&&token?.lumenOwnerProvisioned===true));
+}
+function authIdentity(u,m){return tokenIdentity({...u.customClaims,email_verified:!!u.emailVerified},m)}
 async function verifiedUid(req){
- if(!req.auth||!(req.auth.token.email_verified||req.auth.token.lumenPinActivated===true))throw new HttpsError("unauthenticated","Verified account required.");
+ if(!req.auth)throw new HttpsError("unauthenticated","Authorized account required.");
  const m=(await db.doc("members/"+req.auth.uid).get()).data();
- if(!m||m.activationState==="pending"||(!req.auth.token.email_verified&&m.activationState!=="claimed"))throw new HttpsError("permission-denied","Account activation required.");
+ if(!tokenIdentity(req.auth.token,m))throw new HttpsError("permission-denied","Account activation required.");
  return req.auth.uid;
 }
 const {validatePacket,validateSignature,readyForReview}=require("./onboarding-validation");
@@ -155,7 +161,7 @@ exports.staffLoginInventory=onCall({...options,timeoutSeconds:120},async req=>{
  for(let i=0;i<eligible.length;i+=100){const result=await auth.getUsers(eligible.slice(i,i+100).map(uid=>({uid})));for(const u of result.users)found.set(u.uid,u)}
  const invitationSnaps=await getMany(eligible.map(uid=>"staffInvitationStatus/"+uid)),invites=new Map(invitationSnaps.filter(s=>s.exists).map(s=>[s.id,invitationInfo(s.data())]));
  const pinSnaps=await getMany(eligible.map(uid=>"staffActivationPins/"+uid)),pins=new Map(pinSnaps.filter(s=>s.exists).map(s=>[s.id,pinAuth.activationInfo(s.data())]));
- const identities=ids.filter(uid=>members.has(uid)).map(uid=>!eligible.includes(uid)?{uid,restricted:true}:found.has(uid)?{...identityInfo(found.get(uid)),exists:true,invitation:invites.get(uid)||null,activation:pins.get(uid)||null}:{uid,exists:false,invitation:invites.get(uid)||null});
+ const identities=ids.filter(uid=>members.has(uid)).map(uid=>!eligible.includes(uid)?{uid,restricted:true}:found.has(uid)?{...identityInfo(found.get(uid)),identityVerified:authIdentity(found.get(uid),members.get(uid)),exists:true,invitation:invites.get(uid)||null,activation:pins.get(uid)||null}:{uid,exists:false,invitation:invites.get(uid)||null});
  // Check exact member documents for Authentication users outside the visible staff page,
  // rather than incorrectly marking profiles beyond the application's list limit as orphaned.
  const scan=await auth.listUsers(500),unknown=scan.users.filter(u=>!members.has(u.uid)),outside=await getMany(unknown.filter(u=>typeof u.uid==="string"&&u.uid.length<=128&&!u.uid.includes("/")).map(u=>"members/"+u.uid)),existing=new Set(outside.filter(s=>s.exists).map(s=>s.id));
