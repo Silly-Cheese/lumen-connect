@@ -16,7 +16,7 @@ function audit(tx,actor,target,action,extra={}){tx.create(db.collection("audit")
 const {randomBytes}=require("node:crypto");
 const pinAuth=require("./activation-pin");
 const activationRef=uid=>db.doc("staffActivationPins/"+uid);
-function issuedPin(pin,m,packet){return validated(()=>pinAuth.issue(pin,pinAuth.needsKey(m,packet)))}
+function issuedPin(pin){return validated(()=>pinAuth.issue(pin))}
 const activationUnavailable=()=>new HttpsError("failed-precondition","Activation could not be completed. Check your details or contact your administrator.");
 // PIN and trusted local owner provisioning establish identity without claiming email ownership.
 function tokenIdentity(token,m){
@@ -71,14 +71,14 @@ exports.previewStaffInvites=onCall({...options,timeoutSeconds:120},async req=>{
 });
 exports.createStaff=onCall(options,async req=>{await owner(req);throw new HttpsError("failed-precondition","Refresh Lumen Connect and use PIN-based account creation.");});
 exports.createStaffWithPin=onCall(options,async req=>{
- const actor=await owner(req),d=req.data||{},{email,name,p,pos}=staffProvisionInput(d);const initialPacket=await resolvePacket(d.packet);const issued=issuedPin(d.activationPin,{permissions:p,positions:pos},initialPacket);
+ const actor=await owner(req),d=req.data||{},{email,name,p,pos}=staffProvisionInput(d);await resolvePacket(d.packet);const issued=issuedPin(d.activationPin);
  let u;try{u=await auth.createUser({email,password:randomBytes(48).toString("base64url")+"aA1!",displayName:name,emailVerified:false,disabled:true})}catch(e){throw new HttpsError("failed-precondition",e.code==="auth/email-already-exists"?"Account email already exists.":"Account creation failed.")}
  try{await db.runTransaction(async tx=>{await checkOwner(tx,actor);const packet=await resolvePacket(d.packet,ref=>tx.get(ref));
   tx.create(db.doc("members/"+u.uid),{displayName:name,staffId:"LC-"+u.uid,status:"onboarding",roles:["staff"],permissions:p,positions:pos,departments:[],serviceType:"volunteer",activationState:"pending",packetRequired:!!packet,createdAt:stamp(),updatedAt:stamp()});
   tx.create(db.doc("onboarding/"+u.uid),{instructions:"Welcome to Lumen Connect. Review your assigned paperwork, instructions and Academy training. Organizational service is voluntary and uncompensated until further notice. Ask your onboarding coordinator about any questions before signing.",requirements:packet?"Complete every assigned form online.\nComplete assigned Academy training.\nAwait authorized personnel review.":"Complete assigned Academy training and any additional requirements from your coordinator.",manager:actor,updatedAt:stamp()});
   if(packet)tx.create(packetRef(u.uid),packetValue(packet,actor));tx.create(activationRef(u.uid),{...issued.record,issuedBy:actor,issuedAt:stamp()});audit(tx,actor,u.uid,"provision.staff",{permissions:p,packetType:packet?.type||"none"});
  })}catch(e){try{await auth.deleteUser(u.uid)}catch{}throw new HttpsError("internal","Provisioning failed; inspect Authentication for an orphan account before retrying.")}
- return {uid:u.uid,activationKey:issued.key,pinIssued:true,expiresAt:null};
+ return {uid:u.uid,pinIssued:true,expiresAt:null};
 });
 exports.staffAccountDetails=onCall(options,async req=>{
  const actor=await owner(req),uid=id(req.data?.uid),m=(await db.doc("members/"+uid).get()).data();
@@ -91,10 +91,10 @@ exports.setStaffActivationPin=onCall(options,async req=>{
  if(!pinAuth.validPin(d.activationPin))bad("Enter exactly four activation PIN digits.");
  if(uid===actor)bad("Owner accounts cannot be reset through activation.");
  const issued=await db.runTransaction(async tx=>{
-  await checkOwner(tx,actor);const m=(await tx.get(memberRef)).data(),packet=(await tx.get(packetRef(uid))).data(),old=(await tx.get(ref)).data();
+  await checkOwner(tx,actor);const m=(await tx.get(memberRef)).data(),old=(await tx.get(ref)).data();
   if(m?.status!=="onboarding"||m.roles?.includes("owner")||m.accountDeletionState||m.activationState==="claimed"||(u.emailVerified&&m.activationState!=="pending"))bad("Only unclaimed onboarding staff can receive a PIN.");
   if(["processing","issuing"].includes(old?.state)&&Date.now()-old.startedAt<pinAuth.RECOVERY_MS)throw new HttpsError("failed-precondition","An activation request is in progress. Wait two minutes and refresh.");
-  const next=issuedPin(d.activationPin,m,packet);
+  const next=issuedPin(d.activationPin);
   tx.set(ref,{...next.record,state:"issuing",startedAt:Date.now(),issuedBy:actor,issuedAt:stamp()});tx.update(memberRef,{activationState:"pending",updatedAt:stamp()});audit(tx,actor,uid,"staff.pin.issue");return next;
  });
  // Disable any legacy setup login and invalidate old credentials before allowing a new claim.
@@ -102,7 +102,7 @@ exports.setStaffActivationPin=onCall(options,async req=>{
  await auth.revokeRefreshTokens(uid);
  const current=await auth.getUser(uid);const claims={...(current.customClaims||{})};delete claims.lumenPinActivated;await auth.setCustomUserClaims(uid,claims);
  await db.runTransaction(async tx=>{await checkOwner(tx,actor);const m=(await tx.get(memberRef)).data(),v=(await tx.get(ref)).data();if(m?.status!=="onboarding"||m.activationState!=="pending"||v?.salt!==issued.record.salt||v.state!=="issuing")throw activationUnavailable();tx.set(ref,{...issued.record,issuedBy:actor,issuedAt:stamp()})});
- return {activationKey:issued.key,pinIssued:true,expiresAt:null};
+ return {pinIssued:true,expiresAt:null};
 });
 exports.revokeStaffActivationPin=onCall(options,async req=>{
  const actor=await owner(req),uid=id(req.data?.uid),ref=activationRef(uid);
@@ -113,16 +113,16 @@ exports.revokeStaffActivationPin=onCall(options,async req=>{
  });return {ok:true};
 });
 exports.claimStaffAccount=onCall(options,async req=>{
- const d=req.data||{},email=typeof d.email==="string"?d.email.trim().toLowerCase():"",pin=d.activationPin,securityKey=typeof d.activationKey==="string"?d.activationKey.trim():"",password=d.password;
- if(email.length>254||!/^\S+@\S+\.\S+$/.test(email)||!pinAuth.validPin(pin)||securityKey.length>100||!pinAuth.validPassword(password))throw activationUnavailable();
+ const d=req.data||{},email=typeof d.email==="string"?d.email.trim().toLowerCase():"",pin=d.activationPin,password=d.password;
+ if(email.length>254||!/^\S+@\S+\.\S+$/.test(email)||!pinAuth.validPin(pin)||!pinAuth.validPassword(password))throw activationUnavailable();
  let u;try{u=await auth.getUserByEmail(email)}catch{throw activationUnavailable()}
  const uid=u.uid,ref=activationRef(uid),memberRef=db.doc("members/"+uid);
  const reservation=await db.runTransaction(async tx=>{
-  const m=(await tx.get(memberRef)).data(),record=(await tx.get(ref)).data(),packet=(await tx.get(packetRef(uid))).data();
+  const m=(await tx.get(memberRef)).data(),record=(await tx.get(ref)).data();
   if(m?.status!=="onboarding"||m.activationState!=="pending"||m.roles?.includes("owner")||m.accountDeletionState||!u.disabled||!record)return null;
-  const outcome=pinAuth.check(record,pin,securityKey);
+  const outcome=pinAuth.check(record,pin);
   if(outcome==="unavailable")return null;
-  if(outcome!=="match"||pinAuth.needsKey(m,packet)&&!record.requiresKey){
+  if(outcome!=="match"){
    const attempts=record.attempts+1,state=attempts>=pinAuth.MAX_ATTEMPTS?"locked":"ready";tx.update(ref,{attempts,state});audit(tx,uid,uid,"staff.pin.failed",{locked:state==="locked"});return null;
   }
   tx.update(ref,{state:"processing",startedAt:Date.now()});return record.salt;
@@ -138,7 +138,7 @@ exports.claimStaffAccount=onCall(options,async req=>{
   await db.runTransaction(async tx=>{
    const m=(await tx.get(memberRef)).data(),record=(await tx.get(ref)).data();
    if(m?.status!=="onboarding"||m.activationState!=="pending"||m.accountDeletionState||record?.state!=="processing"||record.salt!==reservation)throw activationUnavailable();
-   tx.set(ref,{state:"claimed",requiresKey:record.requiresKey,attempts:record.attempts,claimedAt:stamp()});
+   tx.set(ref,{state:"claimed",requiresKey:false,attempts:record.attempts,claimedAt:stamp()});
    tx.update(memberRef,{activationState:"claimed",updatedAt:stamp()});audit(tx,uid,uid,"staff.pin.claim");
   });
  }catch{

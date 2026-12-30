@@ -40,7 +40,7 @@ else if(["governance","executive","approvals"].includes(m[0])){disposeView=mount
 else if(m[0]==="academy"){const {mountAcademy}=await import("./academy.js?v=5.3");if(token===viewEpoch&&member)disposeView=mountAcademy(root,member)}
 else if(["personnel","onboarding"].includes(m[0])){disposeView=mountPeople(root,member,m[0])}
 else if(["department-selection","department-review"].includes(m[0])){const {mountDepartmentRequests}=await import("./department-requests.js?v=5.1");if(token===viewEpoch&&member)disposeView=mountDepartmentRequests(root,member,m[0]==="department-review")}
-else if(m[0]==="staff-admin"){const {mountStaffAdmin}=await import("./staff-admin.js?v=6.3");if(token===viewEpoch&&member)disposeView=mountStaffAdmin(root,member)}
+else if(m[0]==="staff-admin"){const {mountStaffAdmin}=await import("./staff-admin.js?v=6.4");if(token===viewEpoch&&member)disposeView=mountStaffAdmin(root,member)}
 else if(["records","reports","compliance","administration"].includes(m[0])){disposeView=mountRecords(root,member,m[0])}
 else if(m[0]==="profile"){root.append(header("My profile","Your authorized organizational identity."),dataCard([["Name",member.displayName],["Personnel number",member.staffId],["Account",auth.currentUser?.email],["Status",member.status],["Appointments",(member.positions||[]).join(", ")],["Departments",(member.departments||[]).join(", ")],["Roles",(member.roles||[]).join(", ")],["Service","Unpaid volunteer"]]));const request=el("a","Request a department assignment","secondary");request.href="#department-selection";root.append(request);const b=el("button","Sign out");b.type="button";b.onclick=()=>signOut(auth);root.append(b)}
 else if(m[0]==="directory"){root.append(header(m[1],m[0]==="directory"?"Search active organizational directory entries.":m[0]==="departments"?"Registered organizational departments.":"Authorized personnel records."));const rows=await records(m[0]==="personnel"?"members":m[0],token);if(!rows)return;if(rows.length===300)root.append(el("p","Directory limited to 300 entries.","ops-status"));filterList(root,rows,r=>[String(r.displayName||r.name||r.id),m[0]==="departments"?String(r.description||"Organizational unit"):String([r.staffId,...(r.positions||[]),...(r.departments||[]),m[0]==="personnel"?r.status:""].filter(Boolean).join(" · "))])}
@@ -57,9 +57,9 @@ $("activation").addEventListener("submit",async e=>{
  if(password!==f.get("confirm")){$("gate-status").textContent="Passwords do not match.";return}
  fields.disabled=true;$("gate-status").textContent="Activating account…";let claimed=false;
  try{
-  await httpsCallable(getFunctions(undefined,"us-central1"),"claimStaffAccount")({email,activationPin:String(f.get("pin")),activationKey:String(f.get("key")),password});claimed=true;
+  await httpsCallable(getFunctions(undefined,"us-central1"),"claimStaffAccount")({email,activationPin:String(f.get("pin")),password});claimed=true;
   await setPersistence(auth,browserSessionPersistence);await signInWithEmailAndPassword(auth,email,password);showActivation(false);
- }catch{if(claimed){showActivation(false);$("login").elements.email.value=email;$("gate-status").textContent="Account activated. Sign in with your new password."}else $("gate-status").textContent="Activation could not be completed. Check your PIN and security key, or contact your administrator."}
+ }catch{if(claimed){showActivation(false);$("login").elements.email.value=email;$("gate-status").textContent="Account activated. Sign in with your new password."}else $("gate-status").textContent="Activation could not be completed. Check your PIN or ask your administrator to reset it."}
  finally{fields.disabled=false}
 });
 $("reset").onclick=async()=>{const email=$("login").elements.email.value.trim();if(!email){$("gate-status").textContent="Enter your account email first.";return}try{await sendPasswordResetEmail(auth,email)}catch{}$("gate-status").textContent="If the account exists, password reset instructions will be sent."};
