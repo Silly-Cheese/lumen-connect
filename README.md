@@ -1,3 +1,13 @@
+## PIN account activation (release 6.1)
+
+Use **System → Staff accounts → Create staff**. Enter a four-digit PIN (for example the last four digits of the recipient's phone number, preserving leading zeros). Bulk create accepts an `activation_pin` CSV column. New accounts are disabled until the recipient uses **Activate account** on the login screen, enters the assigned email, PIN and their own password (at least 12 characters). No setup emails are sent.
+
+Directors, staff with explicit permissions, and administrative/board appointments also require a randomly generated security key shown once after creation or reissue. Share that key privately out of band. The PIN is single use, expires after 48 hours, and locks after five invalid attempts. Neither PINs nor security keys are stored in plaintext or exported. An owner can assign, reset/unlock, or revoke a pending PIN from **Account & paperwork**. After two minutes a failed processing request may be reissued.
+
+For existing unverified onboarding accounts, use **Assign PIN instead of email link**. This invalidates old login credentials. Do not use the PIN feature to reset an already claimed or verified account. Existing verified users and owners retain their normal sign-in/password recovery. PIN activation does not assert that the person's email is verified; trusted server claims enable onboarding access, and the established paperwork, plan acknowledgment, training and administrator authorization still gate full workspace access.
+
+Deploy the updated Functions and Firestore rules before publishing or relying on the frontend. Test a fresh ordinary account, a director with the additional security key, an existing unverified account, five incorrect attempts, reissue, expiry, old password rejection, successful onboarding and verified existing sign-in. Do not use real staff credentials in test fixtures.
+
 # Lumen Connect
 Private internal workspace for Lumen Foundation. Phase 1 (generations 1–4) establishes identity, mobile-first navigation, initial authorization and read-only directory/department/personnel views. No file attachments, Storage, public registration or actual staff data in Git. All service is unpaid volunteer service.
 
@@ -67,3 +77,4 @@ Staff accounts displays actual login existence, disabled state, verified email a
 
 ### Bulk staff invitations (6.0)
 From **Staff accounts → Bulk invite**, enter or import up to 25 people. CSV/TSV headers are `name,email,legal_name,appointment,director_seat`; only name and email are required. Download the template from the dialog or paste two columns from a spreadsheet. Assign the same published Director or Volunteer digital master (or no online packet), shared appointment particulars and explicitly approved permissions; each recipient receives their own legal name and optional seat/appointment. Use separate batches for distinct action references, terms or permissions. The owner-only read-only preview checks normalized duplicate addresses, existing or orphan Auth logins and packet validity. Confirm the ready subset before provisioning. The existing createStaff callable revalidates identity and master details; accounts are created sequentially, and the existing password setup and durable email request reporting are used for confirmed accounts only. Keep the window open, stop after the current recipient if needed, download per-recipient results, and reconcile any uncertain account or email requests before retrying. Password-email request does not guarantee delivery. No Firestore rule or custom domain changes. Deploy Functions before using this screen.
+

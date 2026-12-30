@@ -9,7 +9,12 @@ function setup(){
  function querySnapshot(p,filters,max){const docs=[...records.keys()].filter(k=>k.startsWith(p+'/')&&k.split('/').length===p.split('/').length+1).filter(k=>filters.every(([field,op,value])=>op==='=='?records.get(k)[field]===value:op==='array-contains'?records.get(k)[field]?.includes(value):false)).slice(0,max).map(snap);return {docs,size:docs.length,empty:docs.length===0}}
  const db={doc:ref,collection,getAll:async(...refs)=>refs.map(r=>snap(r.path)),runTransaction:async fn=>{let written=false;const writes=[];const tx={get:async r=>{assert.equal(written,false,'Firestore reads must precede writes');return r.filters?querySnapshot(r.path,r.filters,r.max):snap(r.path)},create:(r,v)=>{written=true;writes.push(()=>{assert.equal(records.has(r.path),false);records.set(r.path,clone(v))})},set:(r,v)=>{written=true;writes.push(()=>records.set(r.path,clone(v)))},update:(r,v)=>{written=true;writes.push(()=>{assert.ok(records.has(r.path));records.set(r.path,{...records.get(r.path),...clone(v)})})},delete:r=>{written=true;writes.push(()=>records.delete(r.path))}};const result=await fn(tx);for(const apply of writes)apply();return result}};
  const userValue=uid=>{const v=users.get(uid);if(!v)throw Object.assign(Error("missing"),{code:"auth/user-not-found"});return typeof v==="object"?{uid,email:uid+"@example.test",emailVerified:false,disabled:false,metadata:{creationTime:null,lastSignInTime:null},...v}:{uid,email:uid+"@example.test",emailVerified:false,disabled:false,displayName:uid,metadata:{creationTime:null,lastSignInTime:null}}};
- const auth={getUser:async uid=>userValue(uid),getUserByEmail:async email=>{for(const uid of users.keys()){const u=userValue(uid);if(u.email.toLowerCase()===email.toLowerCase())return u}throw Object.assign(Error("missing"),{code:"auth/user-not-found"})},getUsers:async ids=>({users:ids.filter(x=>users.has(x.uid)).map(x=>userValue(x.uid)),notFound:ids.filter(x=>!users.has(x.uid))}),listUsers:async n=>({users:[...users.keys()].slice(0,n).map(userValue),pageToken:users.size>n?"more":undefined}),deleteUser:async uid=>{if(failDelete)throw Error('simulated failure');if(!users.has(uid))throw Object.assign(Error('missing'),{code:'auth/user-not-found'});users.delete(uid)}};
+ const auth={
+ createUser:async data=>{if([...users.keys()].some(uid=>userValue(uid).email.toLowerCase()===data.email.toLowerCase()))throw Object.assign(Error("exists"),{code:"auth/email-already-exists"});const uid="new"+ ++serial;users.set(uid,{...data,metadata:{creationTime:null,lastSignInTime:null}});return userValue(uid)},
+ updateUser:async(uid,data)=>{const user=userValue(uid);users.set(uid,{...user,...data});return userValue(uid)},
+ revokeRefreshTokens:async uid=>{userValue(uid)},
+ setCustomUserClaims:async(uid,claims)=>{users.set(uid,{...userValue(uid),customClaims:claims})},
+ getUser:async uid=>userValue(uid),getUserByEmail:async email=>{for(const uid of users.keys()){const u=userValue(uid);if(u.email.toLowerCase()===email.toLowerCase())return u}throw Object.assign(Error("missing"),{code:"auth/user-not-found"})},getUsers:async ids=>({users:ids.filter(x=>users.has(x.uid)).map(x=>userValue(x.uid)),notFound:ids.filter(x=>!users.has(x.uid))}),listUsers:async n=>({users:[...users.keys()].slice(0,n).map(userValue),pageToken:users.size>n?"more":undefined}),deleteUser:async uid=>{if(failDelete)throw Error('simulated failure');if(!users.has(uid))throw Object.assign(Error('missing'),{code:'auth/user-not-found'});users.delete(uid)}};
  class HttpsError extends Error{constructor(code,msg){super(msg);this.code=code}}
  const source=path.resolve(__dirname,'../functions/index.js'),requireReal=createRequire(source),fakeModules={'firebase-functions/v2/https':{onCall:(_,fn)=>fn,HttpsError},'firebase-functions/v2/scheduler':{onSchedule:(_,fn)=>fn},'firebase-admin/app':{initializeApp(){}},'firebase-admin/auth':{getAuth:()=>auth},'firebase-admin/firestore':{getFirestore:()=>db,FieldValue:{serverTimestamp:()=>Date.now()}}},exports={};
  vm.runInNewContext(fs.readFileSync(source,'utf8'),{exports,require:name=>fakeModules[name]||requireReal(name),Date,Buffer,console},{filename:source});
@@ -17,7 +22,7 @@ function setup(){
  for(const [u,s,r] of [['owner','active',['owner']],['new','onboarding',['staff']],['old','active',['staff']],['lead','active',['staff']],['otherOwner','active',['owner']]]){records.set('members/'+u,member(u,s,r));users.set(u,true)}
  records.set('departments/a',{name:'Programs',description:'Programs',lead:'lead',members:['lead']});records.set('departments/b',{name:'Communications',lead:'lead',members:['lead','old']});records.set('directory/old',{displayName:'old'});records.set('onboardingPackets/old',{forms:['signed']});records.set('rooms/r/messages/m',{author:'old',body:'historical'});
  const req=(uid,data,authTime=Math.floor(Date.now()/1000))=>({auth:{uid,token:{email_verified:true,auth_time:authTime}},data});
- return {records,users,call:(fn,uid,data,time)=>exports[fn](req(uid,data,time)),setFail:v=>failDelete=v};
+ return {records,users,call:(fn,uid,data,time)=>exports[fn](req(uid,data,time)),setFail:v=>failDelete=v,publicCall:(fn,data)=>exports[fn]({data}),tokenCall:(fn,uid,token,data)=>exports[fn]({auth:{uid,token},data})};
 }
 test('department preferences are bounded, unique and valid IDs',()=>{assert.deepEqual(validatePreferences(['a','b']),['a','b']);for(const p of [[],['a','a'],['/bad'],['a','b','c','d']])assert.throws(()=>validatePreferences(p))});
 test('new and existing members request departments without exposing rosters or granting access',async()=>{const x=setup(),choices=await x.call('listDepartmentChoices','new',{});assert.equal(choices.departments.length,2);assert.equal('members' in choices.departments[0],false);const first=await x.call('submitDepartmentRequest','new',{preferences:['a','b'],reason:'Serve'});assert.equal(x.records.get('departmentRequests/new').status,'pending');assert.equal(x.records.get('departments/a').members.includes('new'),false);await assert.rejects(x.call('submitDepartmentRequest','new',{preferences:['a'],reason:'Duplicate'}),/pending request/);await assert.rejects(x.call('reviewDepartmentRequest','old',{uid:'new',requestId:first.requestId,decision:'approved',departmentId:'a',note:'Unauthorized'}),/owner required/);await assert.rejects(x.call('reviewDepartmentRequest','owner',{uid:'new',requestId:first.requestId,decision:'approved',departmentId:'z',note:'wrong'}),/requested/);await x.call('reviewDepartmentRequest','owner',{uid:'new',requestId:first.requestId,decision:'approved',departmentId:'a',note:'Approved'});assert.equal(x.records.get('members/new').status,'onboarding');assert.equal(x.records.has('directory/new'),false);assert.deepEqual(x.records.get('members/new').departments,['Programs']);assert.equal(x.records.get('departments/a').members.includes('new'),true);const old=await x.call('submitDepartmentRequest','old',{preferences:['a'],reason:'Serve'});await x.call('reviewDepartmentRequest','owner',{uid:'old',requestId:old.requestId,decision:'approved',departmentId:'a',note:'Approved'});assert.equal(x.records.get('departments/b').members.includes('old'),true);assert.ok(x.records.get('directory/old').departments.includes('Programs'));assert.ok(x.records.get('directory/old').departments.includes('Communications'));assert.equal(x.records.get('members/old').permissions[0],'records.manage')});
@@ -135,7 +140,7 @@ test("bulk invite preview is read-only, owner-only, bounded, detects existing an
  x.users.set("orphan",{email:"orphan@example.test"});
  await x.call("publishDigitalPacketMaster","owner",{type:"volunteer",bodies:seed("volunteer").map(f=>f.body),authorized:true,approvalReference:"Example authorization",expectedRevision:0});
  const valid={type:"volunteer",digitalMaster:true,revision:1,issueConfirmed:true,particulars:{legalName:"Test Recipient",legalEntity:"Example Foundation"}};
- const row=(email,extras={})=>({name:"Test Recipient",email,permissions:[],positions:[],packet:valid,...extras});
+ const row=(email,extras={})=>({name:"Test Recipient",email,activationPin:"0123",permissions:[],positions:[],packet:valid,...extras});
  const invites=[row("fresh@example.test"),row("old@example.test"),row("orphan@example.test"),row("dup@example.test"),row("DUP@example.test"),row("not-an-email"),row("stale@example.test",{packet:{...valid,revision:2}}),row("no-packet@example.test",{packet:{type:"none"}}),row("bad-perms@example.test",{permissions:["owner"]})];
  const prior=JSON.stringify([...x.records]),users=JSON.stringify([...x.users]);
  await assert.rejects(x.call("previewStaffInvites","new",{invites}),/owner required/);
@@ -143,4 +148,29 @@ test("bulk invite preview is read-only, owner-only, bounded, detects existing an
  const {results}=await x.call("previewStaffInvites","owner",{invites});
  assert.deepEqual(Array.from(results,r=>r.status),["ready","existing","existing","invalid","invalid","invalid","invalid","ready","invalid"]);
  assert.match(results[2].message,/without a staff profile/);assert.equal(JSON.stringify([...x.records]),prior);assert.equal(JSON.stringify([...x.users]),users);
+});
+
+
+test("PIN provisioning and claim are one-time, private and preserve onboarding",async()=>{
+ const x=setup(),r=await x.call("createStaffWithPin","owner",{name:"PIN recipient",email:"pin@example.test",activationPin:"0123",permissions:[],positions:[],packet:{type:"none"}});
+ const path="staffActivationPins/"+r.uid,member="members/"+r.uid,record=x.records.get(path);
+ assert.equal(x.users.get(r.uid).disabled,true);assert.equal(x.records.get(member).activationState,"pending");assert.equal(record.digest.length,64);assert.equal(record.activationPin,undefined);assert.equal(r.activationKey,"");
+ const payload={email:"pin@example.test",activationPin:"0123",password:"LongTestPassword1!",activationKey:""};
+ await assert.rejects(x.tokenCall("listDepartmentChoices",r.uid,{email_verified:true},{}),/activation required/);
+ await x.publicCall("claimStaffAccount",payload);
+ assert.equal(x.records.get(member).status,"onboarding");assert.equal(x.records.get(member).activationState,"claimed");assert.equal(x.records.get(path).digest,undefined);assert.equal(x.users.get(r.uid).disabled,false);assert.equal(x.users.get(r.uid).emailVerified,false);assert.equal(x.users.get(r.uid).customClaims.lumenPinActivated,true);
+ await x.tokenCall("listDepartmentChoices",r.uid,{lumenPinActivated:true},{});
+ await assert.rejects(x.publicCall("claimStaffAccount",payload),/Activation could not/);
+ await assert.rejects(x.call("setStaffActivationPin","owner",{uid:r.uid,activationPin:"9876"}),/unclaimed/);
+});
+test("five failed attempts lock, owner can revoke and reset, expiry blocks, privileged key required",async()=>{
+ const x=setup();await assert.rejects(x.call("setStaffActivationPin","old",{uid:"new",activationPin:"0123"}),/owner required/);
+ const first=await x.call("setStaffActivationPin","owner",{uid:"new",activationPin:"0123"});assert.ok(first.activationKey);const ref="staffActivationPins/new";
+ const claim=(pin,key)=>x.publicCall("claimStaffAccount",{email:"new@example.test",activationPin:pin,activationKey:key,password:"LongTestPassword1!"});
+ for(let i=0;i<5;i++)await assert.rejects(claim("9999",first.activationKey),/Activation could not/);
+ assert.equal(x.records.get(ref).state,"locked");await assert.rejects(claim("0123",first.activationKey),/Activation could not/);
+ await x.call("revokeStaffActivationPin","owner",{uid:"new"});assert.equal(x.records.get(ref).state,"revoked");
+ const next=await x.call("setStaffActivationPin","owner",{uid:"new",activationPin:"0007"});assert.notEqual(next.activationKey,first.activationKey);await assert.rejects(claim("0007",""),/Activation could not/);
+ x.records.get(ref).expiresAt=Date.now()-1;await assert.rejects(claim("0007",next.activationKey),/Activation could not/);
+ const third=await x.call("setStaffActivationPin","owner",{uid:"new",activationPin:"0007"});await claim("0007",third.activationKey);assert.equal(x.records.get(ref).state,"claimed");
 });

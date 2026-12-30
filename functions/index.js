@@ -14,6 +14,17 @@ function perms(v){if(!Array.isArray(v)||v.some(p=>!permissions.includes(p)))bad(
 function positions(v){if(!Array.isArray(v)||v.length>50)bad("Invalid appointments.");return [...new Set(v.map(p=>clean(p,150)))]}
 function audit(tx,actor,target,action,extra={}){tx.create(db.collection("audit").doc(),{actorUid:actor,targetUid:target,action,at:stamp(),source:"trusted-callable",...extra})}
 const {randomBytes}=require("node:crypto");
+const pinAuth=require("./activation-pin");
+const activationRef=uid=>db.doc("staffActivationPins/"+uid);
+function issuedPin(pin,m,packet){return validated(()=>pinAuth.issue(pin,pinAuth.needsKey(m,packet)))}
+const activationUnavailable=()=>new HttpsError("failed-precondition","Activation could not be completed. Check your details or contact your administrator.");
+function authIdentity(u,m){return !!m&&m.activationState!=="pending"&&(u.emailVerified|| (m.activationState==="claimed"&&u.customClaims?.lumenPinActivated===true))}
+async function verifiedUid(req){
+ if(!req.auth||!(req.auth.token.email_verified||req.auth.token.lumenPinActivated===true))throw new HttpsError("unauthenticated","Verified account required.");
+ const m=(await db.doc("members/"+req.auth.uid).get()).data();
+ if(!m||m.activationState==="pending"||(!req.auth.token.email_verified&&m.activationState!=="claimed"))throw new HttpsError("permission-denied","Account activation required.");
+ return req.auth.uid;
+}
 const {validatePacket,validateSignature,readyForReview}=require("./onboarding-validation");
 function validated(fn){try{return fn()}catch(e){bad(e.message)}}
 const packetRef=uid=>db.doc("onboardingPackets/"+uid);
@@ -31,6 +42,7 @@ function packetValue(packet,actor){return {...packet,attempt:1,status:"pending",
 function staffProvisionInput(d){
  const email=clean(d.email,254).toLowerCase(),name=clean(d.name,150);
  if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||d.password!==undefined)bad("Use invitation-based account creation with a valid email.");
+ if(!pinAuth.validPin(d.activationPin))bad("Enter exactly four activation PIN digits.");
  return {email,name,p:perms(d.permissions||[]),pos:positions(d.positions||[])};
 }
 // Read-only, owner-only preview. Every create still separately rechecks owner and packet revision.
@@ -51,20 +63,84 @@ exports.previewStaffInvites=onCall({...options,timeoutSeconds:120},async req=>{
  }
  const results=[];for(let i=0;i<rows.length;i+=5)results.push(...await Promise.all(rows.slice(i,i+5).map((d,j)=>preview(d,i+j))));return {results};
 });
-exports.createStaff=onCall(options,async req=>{
- const actor=await owner(req),d=req.data||{},{email,name,p,pos}=staffProvisionInput(d);await resolvePacket(d.packet);
- let u;try{u=await auth.createUser({email,password:randomBytes(48).toString("base64url")+"aA1!",displayName:name,emailVerified:false})}catch(e){throw new HttpsError("failed-precondition",e.code==="auth/email-already-exists"?"Account email already exists.":"Account creation failed.")}
+exports.createStaff=onCall(options,async req=>{await owner(req);throw new HttpsError("failed-precondition","Refresh Lumen Connect and use PIN-based account creation.");});
+exports.createStaffWithPin=onCall(options,async req=>{
+ const actor=await owner(req),d=req.data||{},{email,name,p,pos}=staffProvisionInput(d);const initialPacket=await resolvePacket(d.packet);const issued=issuedPin(d.activationPin,{permissions:p,positions:pos},initialPacket);
+ let u;try{u=await auth.createUser({email,password:randomBytes(48).toString("base64url")+"aA1!",displayName:name,emailVerified:false,disabled:true})}catch(e){throw new HttpsError("failed-precondition",e.code==="auth/email-already-exists"?"Account email already exists.":"Account creation failed.")}
  try{await db.runTransaction(async tx=>{await checkOwner(tx,actor);const packet=await resolvePacket(d.packet,ref=>tx.get(ref));
-  tx.create(db.doc("members/"+u.uid),{displayName:name,staffId:"LC-"+u.uid,status:"onboarding",roles:["staff"],permissions:p,positions:pos,departments:[],serviceType:"volunteer",packetRequired:!!packet,createdAt:stamp(),updatedAt:stamp()});
+  tx.create(db.doc("members/"+u.uid),{displayName:name,staffId:"LC-"+u.uid,status:"onboarding",roles:["staff"],permissions:p,positions:pos,departments:[],serviceType:"volunteer",activationState:"pending",packetRequired:!!packet,createdAt:stamp(),updatedAt:stamp()});
   tx.create(db.doc("onboarding/"+u.uid),{instructions:"Welcome to Lumen Connect. Review your assigned paperwork, instructions and Academy training. Organizational service is voluntary and uncompensated until further notice. Ask your onboarding coordinator about any questions before signing.",requirements:packet?"Complete every assigned form online.\nComplete assigned Academy training.\nAwait authorized personnel review.":"Complete assigned Academy training and any additional requirements from your coordinator.",manager:actor,updatedAt:stamp()});
-  if(packet)tx.create(packetRef(u.uid),packetValue(packet,actor));audit(tx,actor,u.uid,"provision.staff",{permissions:p,packetType:packet?.type||"none"});
+  if(packet)tx.create(packetRef(u.uid),packetValue(packet,actor));tx.create(activationRef(u.uid),{...issued.record,issuedBy:actor,issuedAt:stamp()});audit(tx,actor,u.uid,"provision.staff",{permissions:p,packetType:packet?.type||"none"});
  })}catch(e){try{await auth.deleteUser(u.uid)}catch{}throw new HttpsError("internal","Provisioning failed; inspect Authentication for an orphan account before retrying.")}
- return {uid:u.uid};
+ return {uid:u.uid,activationKey:issued.key,expiresAt:issued.record.expiresAt};
 });
 exports.staffAccountDetails=onCall(options,async req=>{
  const actor=await owner(req),uid=id(req.data?.uid),m=(await db.doc("members/"+uid).get()).data();
  if(!m||m.roles?.includes("owner")&&uid!==actor)throw new HttpsError("permission-denied","Account unavailable.");
- const u=await auth.getUser(uid);return {email:u.email||"",verified:u.emailVerified,disabled:u.disabled,lastSignIn:u.metadata.lastSignInTime||null};
+ const u=await auth.getUser(uid),activation=pinAuth.activationInfo((await activationRef(uid).get()).data());return {email:u.email||"",verified:u.emailVerified,identityVerified:authIdentity(u,m),disabled:u.disabled,lastSignIn:u.metadata.lastSignInTime||null,activation};
+});
+// Only the technical owner can issue/reset PINs for unclaimed onboarding accounts.
+exports.setStaffActivationPin=onCall(options,async req=>{
+ const actor=await owner(req),d=req.data||{},uid=id(d.uid),u=await auth.getUser(uid),ref=activationRef(uid),memberRef=db.doc("members/"+uid);
+ if(!pinAuth.validPin(d.activationPin))bad("Enter exactly four activation PIN digits.");
+ if(uid===actor)bad("Owner accounts cannot be reset through activation.");
+ const issued=await db.runTransaction(async tx=>{
+  await checkOwner(tx,actor);const m=(await tx.get(memberRef)).data(),packet=(await tx.get(packetRef(uid))).data(),old=(await tx.get(ref)).data();
+  if(m?.status!=="onboarding"||m.roles?.includes("owner")||m.accountDeletionState||m.activationState==="claimed"||(u.emailVerified&&m.activationState!=="pending"))bad("Only unclaimed onboarding staff can receive a PIN.");
+  if(["processing","issuing"].includes(old?.state)&&Date.now()-old.startedAt<pinAuth.RECOVERY_MS)throw new HttpsError("failed-precondition","An activation request is in progress. Wait two minutes and refresh.");
+  const next=issuedPin(d.activationPin,m,packet);
+  tx.set(ref,{...next.record,state:"issuing",startedAt:Date.now(),issuedBy:actor,issuedAt:stamp()});tx.update(memberRef,{activationState:"pending",updatedAt:stamp()});audit(tx,actor,uid,"staff.pin.issue");return next;
+ });
+ // Disable any legacy setup login and invalidate old credentials before allowing a new claim.
+ await auth.updateUser(uid,{disabled:true,password:randomBytes(48).toString("base64url")+"aA1!",emailVerified:false});
+ await auth.revokeRefreshTokens(uid);
+ const current=await auth.getUser(uid);const claims={...(current.customClaims||{})};delete claims.lumenPinActivated;await auth.setCustomUserClaims(uid,claims);
+ await db.runTransaction(async tx=>{await checkOwner(tx,actor);const m=(await tx.get(memberRef)).data(),v=(await tx.get(ref)).data();if(m?.status!=="onboarding"||m.activationState!=="pending"||v?.salt!==issued.record.salt||v.state!=="issuing")throw activationUnavailable();tx.set(ref,{...issued.record,issuedBy:actor,issuedAt:stamp()})});
+ return {activationKey:issued.key,expiresAt:issued.record.expiresAt};
+});
+exports.revokeStaffActivationPin=onCall(options,async req=>{
+ const actor=await owner(req),uid=id(req.data?.uid),ref=activationRef(uid);
+ await db.runTransaction(async tx=>{
+  await checkOwner(tx,actor);const m=(await tx.get(db.doc("members/"+uid))).data(),v=(await tx.get(ref)).data();
+  if(m?.status!=="onboarding"||m.activationState!=="pending"||m.roles?.includes("owner")||!v||(["processing","issuing"].includes(v.state)&&Date.now()-v.startedAt<pinAuth.RECOVERY_MS))bad("Only pending PINs not currently processing can be revoked.");
+  tx.set(ref,{state:"revoked",requiresKey:!!v.requiresKey,attempts:v.attempts||0,revokedAt:stamp()});audit(tx,actor,uid,"staff.pin.revoke");
+ });return {ok:true};
+});
+exports.claimStaffAccount=onCall(options,async req=>{
+ const d=req.data||{},email=typeof d.email==="string"?d.email.trim().toLowerCase():"",pin=d.activationPin,securityKey=typeof d.activationKey==="string"?d.activationKey.trim():"",password=d.password;
+ if(email.length>254||!/^\S+@\S+\.\S+$/.test(email)||!pinAuth.validPin(pin)||securityKey.length>100||!pinAuth.validPassword(password))throw activationUnavailable();
+ let u;try{u=await auth.getUserByEmail(email)}catch{throw activationUnavailable()}
+ const uid=u.uid,ref=activationRef(uid),memberRef=db.doc("members/"+uid);
+ const reservation=await db.runTransaction(async tx=>{
+  const m=(await tx.get(memberRef)).data(),record=(await tx.get(ref)).data(),packet=(await tx.get(packetRef(uid))).data();
+  if(m?.status!=="onboarding"||m.activationState!=="pending"||m.roles?.includes("owner")||m.accountDeletionState||!u.disabled||!record)return null;
+  const outcome=pinAuth.check(record,pin,securityKey);
+  if(outcome==="unavailable")return null;
+  if(outcome!=="match"||pinAuth.needsKey(m,packet)&&!record.requiresKey){
+   const attempts=record.attempts+1,state=attempts>=pinAuth.MAX_ATTEMPTS?"locked":"ready";tx.update(ref,{attempts,state});audit(tx,uid,uid,"staff.pin.failed",{locked:state==="locked"});return null;
+  }
+  tx.update(ref,{state:"processing",startedAt:Date.now()});return record.salt;
+ });
+ if(!reservation)throw activationUnavailable();
+ // Pending membership blocks all prior sessions and callable/rules access until completion.
+ // No password or PIN is persisted in plaintext, and email verification is not fabricated.
+ try{
+  await auth.updateUser(uid,{password,disabled:true});
+  await auth.revokeRefreshTokens(uid);
+  await auth.setCustomUserClaims(uid,{...(u.customClaims||{}),lumenPinActivated:true});
+  await auth.updateUser(uid,{disabled:false});
+  await db.runTransaction(async tx=>{
+   const m=(await tx.get(memberRef)).data(),record=(await tx.get(ref)).data();
+   if(m?.status!=="onboarding"||m.activationState!=="pending"||m.accountDeletionState||record?.state!=="processing"||record.salt!==reservation)throw activationUnavailable();
+   tx.set(ref,{state:"claimed",requiresKey:record.requiresKey,attempts:record.attempts,claimedAt:stamp()});
+   tx.update(memberRef,{activationState:"claimed",updatedAt:stamp()});audit(tx,uid,uid,"staff.pin.claim");
+  });
+ }catch{
+  // A partially completed claim remains blocked by pending membership. Owner can reissue after the recovery window.
+  try{const state=(await db.doc("members/"+uid).get()).data();if(state?.activationState==="claimed")return {ok:true};await auth.updateUser(uid,{disabled:true})}catch{}
+  throw activationUnavailable();
+ }
+ return {ok:true};
 });
 // Owner-only reconciliation of actual Authentication logins with institutional membership.
 const invitationRef=uid=>db.doc("staffInvitationStatus/"+uid);
@@ -78,7 +154,8 @@ exports.staffLoginInventory=onCall({...options,timeoutSeconds:120},async req=>{
  const eligible=ids.filter(uid=>members.has(uid)&&(!members.get(uid).roles?.includes("owner")||uid===actor)),found=new Map();
  for(let i=0;i<eligible.length;i+=100){const result=await auth.getUsers(eligible.slice(i,i+100).map(uid=>({uid})));for(const u of result.users)found.set(u.uid,u)}
  const invitationSnaps=await getMany(eligible.map(uid=>"staffInvitationStatus/"+uid)),invites=new Map(invitationSnaps.filter(s=>s.exists).map(s=>[s.id,invitationInfo(s.data())]));
- const identities=ids.filter(uid=>members.has(uid)).map(uid=>!eligible.includes(uid)?{uid,restricted:true}:found.has(uid)?{...identityInfo(found.get(uid)),exists:true,invitation:invites.get(uid)||null}:{uid,exists:false,invitation:invites.get(uid)||null});
+ const pinSnaps=await getMany(eligible.map(uid=>"staffActivationPins/"+uid)),pins=new Map(pinSnaps.filter(s=>s.exists).map(s=>[s.id,pinAuth.activationInfo(s.data())]));
+ const identities=ids.filter(uid=>members.has(uid)).map(uid=>!eligible.includes(uid)?{uid,restricted:true}:found.has(uid)?{...identityInfo(found.get(uid)),exists:true,invitation:invites.get(uid)||null,activation:pins.get(uid)||null}:{uid,exists:false,invitation:invites.get(uid)||null});
  // Check exact member documents for Authentication users outside the visible staff page,
  // rather than incorrectly marking profiles beyond the application's list limit as orphaned.
  const scan=await auth.listUsers(500),unknown=scan.users.filter(u=>!members.has(u.uid)),outside=await getMany(unknown.filter(u=>typeof u.uid==="string"&&u.uid.length<=128&&!u.uid.includes("/")).map(u=>"members/"+u.uid)),existing=new Set(outside.filter(s=>s.exists).map(s=>s.id));
@@ -101,13 +178,12 @@ exports.recordStaffSetupEmailAttempt=onCall(options,async req=>{
 });
 const {eligibleMember,validatePreferences,validateCurrentRequest,validateDepartmentDecision,canDeleteAccount,recentlyAuthenticated}=require("./personnel-validation");
 const requestRef=uid=>db.doc("departmentRequests/"+uid);
-function verifiedUid(req){if(!req.auth?.token.email_verified)throw new HttpsError("unauthenticated","Verified account required.");return req.auth.uid}
 exports.listDepartmentChoices=onCall(options,async req=>{
- const uid=verifiedUid(req),m=(await db.doc("members/"+uid).get()).data();if(!eligibleMember(m))throw new HttpsError("permission-denied","Account unavailable.");
+ const uid=await verifiedUid(req),m=(await db.doc("members/"+uid).get()).data();if(!eligibleMember(m))throw new HttpsError("permission-denied","Account unavailable.");
  const snap=await db.collection("departments").limit(301).get();return {departments:snap.docs.slice(0,300).map(d=>({id:d.id,name:d.data().name||"Department",description:d.data().description||"",assigned:d.data().members?.includes(uid)||d.data().lead===uid})),limited:snap.size>300};
 });
 exports.submitDepartmentRequest=onCall(options,async req=>{
- const uid=verifiedUid(req),d=req.data||{},ids=validated(()=>validatePreferences(d.preferences)),reason=clean(d.reason,2000),ref=requestRef(uid),requestId=db.collection("departmentRequests").doc().id;
+ const uid=await verifiedUid(req),d=req.data||{},ids=validated(()=>validatePreferences(d.preferences)),reason=clean(d.reason,2000),ref=requestRef(uid),requestId=db.collection("departmentRequests").doc().id;
  await db.runTransaction(async tx=>{const m=(await tx.get(db.doc("members/"+uid))).data(),prior=(await tx.get(ref)).data();if(!eligibleMember(m))throw new HttpsError("permission-denied","Account unavailable.");if(prior?.status==="pending")throw new HttpsError("failed-precondition","You already have a pending request. Withdraw it before submitting another.");
   const departments=await Promise.all(ids.map(v=>tx.get(db.doc("departments/"+v))));if(departments.some(v=>!v.exists))bad("A selected department no longer exists. Refresh your choices.");if(departments.some(v=>v.data().members?.includes(uid)||v.data().lead===uid))bad("You are already assigned to a selected department.");
   if(prior)tx.create(ref.collection("history").doc(prior.requestId),prior);
@@ -115,7 +191,7 @@ exports.submitDepartmentRequest=onCall(options,async req=>{
  });return {ok:true,requestId};
 });
 exports.withdrawDepartmentRequest=onCall(options,async req=>{
- const uid=verifiedUid(req),requestId=id(req.data?.requestId),ref=requestRef(uid);
+ const uid=await verifiedUid(req),requestId=id(req.data?.requestId),ref=requestRef(uid);
  await db.runTransaction(async tx=>{const m=(await tx.get(db.doc("members/"+uid))).data(),record=(await tx.get(ref)).data();if(!eligibleMember(m))throw new HttpsError("permission-denied","Account unavailable.");validated(()=>validateCurrentRequest(record,requestId));tx.update(ref,{status:"withdrawn",reviewedAt:stamp(),reviewedBy:uid,reviewNote:"Withdrawn by requester."});audit(tx,uid,uid,"department.request.withdraw",{requestId});});return {ok:true};
 });
 exports.reviewDepartmentRequest=onCall(options,async req=>{
@@ -164,7 +240,7 @@ exports.reissueOnboardingPacket=onCall(options,async req=>{
  });return {ok:true};
 });
 exports.signOnboardingForm=onCall(options,async req=>{
- if(!req.auth?.token.email_verified)throw new HttpsError("unauthenticated","Verified account required.");const uid=req.auth.uid,d=req.data||{},ref=packetRef(uid);
+ const uid=await verifiedUid(req),d=req.data||{},ref=packetRef(uid);
  return db.runTransaction(async tx=>{const m=(await tx.get(db.doc("members/"+uid))).data(),p=(await tx.get(ref)).data();
   if(!["active","onboarding"].includes(m?.status)||!p||p.status!=="pending"||d.attempt!==p.attempt)throw new HttpsError("failed-precondition","Packet unavailable or changed; refresh.");
   const form=p.forms.find(f=>f.id===d.formId);if(!form)bad("Unknown form.");const target=ref.collection("submissions").doc(p.attempt+"-"+form.id),prior=await tx.get(target);
@@ -204,9 +280,10 @@ exports.countersignOwnOnboardingPacket=onCall(options,async req=>{
  });return {ok:true};
 });
 exports.activateStaff=onCall(options,async req=>{
- const actor=await owner(req),uid=id(req.data?.uid),reason=clean(req.data?.reason,8000),u=await auth.getUser(uid);if(!u.emailVerified||u.disabled)bad("Account must be verified and enabled.");
+ const actor=await owner(req),uid=id(req.data?.uid),reason=clean(req.data?.reason,8000),u=await auth.getUser(uid);if(u.disabled)bad("Account must be verified and enabled.");
  await db.runTransaction(async tx=>{await checkOwner(tx,actor);const ref=db.doc("members/"+uid),m=(await tx.get(ref)).data(),p=(await tx.get(packetRef(uid))).data(),plan=await tx.get(db.doc("onboarding/"+uid)),ack=await tx.get(db.doc("onboarding/"+uid+"/acknowledgments/receipt")),assigned=await tx.get(db.collection("trainingAssignments").where("learner","==",uid)),schedules=await tx.get(db.collection("academySchedules").where("frequency","==","onboarding"));
   if(m?.status!=="onboarding"||m.roles?.includes("owner"))bad("Only onboarding staff can be activated here.");
+  if(!authIdentity(u,m))bad("Account identity must be verified before workspace activation.");
   if((m.packetRequired||p)&&p?.status!=="approved")bad("Required paperwork must be approved first.");
   if(!plan.exists||!ack.exists||!ack.data().version?.isEqual(plan.data().updatedAt))bad("The current onboarding plan must be acknowledged.");
   if(assigned.docs.some(a=>!["passed","cancelled"].includes(a.data().status)))bad("Training assignments remain unresolved.");
@@ -220,7 +297,7 @@ exports.updateStaff=onCall(options,async req=>{const actor=await owner(req),d=re
 const {onSchedule}=require("firebase-functions/v2/scheduler");
 const {createHash}=require("node:crypto");
 const key=(...parts)=>createHash("sha256").update(JSON.stringify(parts)).digest("hex");
-async function academyActor(req){if(!req.auth?.token.email_verified)throw new HttpsError("unauthenticated","Verify your email.");const p=(await db.doc("members/"+req.auth.uid).get()).data();if(p?.status!=="active"||!(p.roles?.includes("owner")||p.permissions?.includes("academy.manage")))throw new HttpsError("permission-denied","Academy authority required.");return req.auth.uid}
+async function academyActor(req){await verifiedUid(req);const p=(await db.doc("members/"+req.auth.uid).get()).data();if(p?.status!=="active"||!(p.roles?.includes("owner")||p.permissions?.includes("academy.manage")))throw new HttpsError("permission-denied","Academy authority required.");return req.auth.uid}
 function id(v){if(typeof v!=="string"||!v||v.length>128||v.includes("/"))bad("Invalid identifier.");return v}
 function whole(v,min,max){if(!Number.isInteger(v)||v<min||v>max)bad("Invalid number.");return v}
 function curriculum(d){if(!Array.isArray(d.modules)||!d.modules.length||d.modules.length>20)bad("Use 1–20 modules.");let count=0;const modules=d.modules.map(m=>{if(!Array.isArray(m.lessons)||!m.lessons.length||m.lessons.length>20)bad("Each module needs 1–20 lessons.");return {title:clean(m.title,180),check:validateCheck(m.check),lessons:m.lessons.map(l=>{count++;return {title:clean(l.title,180),body:clean(l.body,20000)}})}});if(count>80||Buffer.byteLength(JSON.stringify(modules))>450000)bad("Course exceeds 80 lessons or the content size limit.");if(!Array.isArray(d.questions)||d.questions.length>30)bad("Use at most 30 assessment questions.");return {title:clean(d.title,180),code:clean(d.code,50),description:typeof d.description==="string"?d.description.slice(0,4000):"",modules,questions:d.questions.map(q=>clean(q,400)),passing:whole(d.passing,0,100),status:d.status==="published"?"published":d.status==="archived"?"archived":"draft",updatedAt:stamp()}}
@@ -255,10 +332,10 @@ exports.runAcademySchedule=onCall({...options,timeoutSeconds:540},async req=>{aw
 exports.academyScheduler=onSchedule({schedule:"every 60 minutes",timeZone:"UTC",region:"us-central1",maxInstances:1,timeoutSeconds:540},async()=>{const now=new Date(),snap=await db.collection("academySchedules").where("enabled","==",true).where("nextRun","<=",now).limit(20).get();for(const doc of snap.docs){try{await executeSchedule(doc.ref,now)}catch(e){await doc.ref.update({lastError:"Schedule run failed; review audience and backend logs."})}}});
 
 function validateCheck(v){if(!v)return {required:false,passing:80,questions:[]};if(typeof v.required!=="boolean"||!Array.isArray(v.questions)||v.questions.length>15)bad("Invalid knowledge check.");const questions=v.questions.map(q=>{const type=q.type;if(!["single","multiple","truefalse"].includes(type))bad("Invalid question type.");const options=type==="truefalse"?["True","False"]:q.options;if(!Array.isArray(options)||options.length<2||options.length>6)bad("Use 2–6 answer options.");const opts=options.map(o=>clean(o,300));if(new Set(opts).size!==opts.length)bad("Duplicate answer options.");if(!Array.isArray(q.correct)||!q.correct.length||q.correct.some(i=>!Number.isInteger(i)||i<0||i>=opts.length)||new Set(q.correct).size!==q.correct.length||(type!=="multiple"&&q.correct.length!==1))bad("Select valid correct answers.");return {type,prompt:clean(q.prompt,400),options:opts,correct:[...q.correct].sort((a,b)=>a-b),feedback:typeof q.feedback==="string"?q.feedback.slice(0,1000):""}});if(v.required&&!questions.length)bad("Required check needs questions.");return {required:v.required,passing:whole(v.passing,1,100),questions}}
-exports.submitKnowledgeCheck=onCall(options,async req=>{if(!req.auth?.token.email_verified)throw new HttpsError("unauthenticated","Verify email.");const uid=req.auth.uid,d=req.data||{},ref=db.doc("trainingAssignments/"+id(d.assignment)),idx=whole(d.module,0,19);return db.runTransaction(async tx=>{const member=await tx.get(db.doc("members/"+uid)),a=await tx.get(ref),keys=await tx.get(ref.collection("private").doc("checks")),resultRef=ref.collection("checkResults").doc(String(idx)),prior=await tx.get(resultRef);if(!["active","onboarding"].includes(member.data()?.status)||a.data()?.learner!==uid||a.data()?.status!=="assigned")throw new HttpsError("permission-denied","Assignment unavailable.");const check=keys.data()?.checks?.[idx];if(!check?.questions?.length)bad("No knowledge check.");if(prior.data()?.passed)return prior.data();if(!Array.isArray(d.answers)||d.answers.length!==check.questions.length)bad("Answer every question.");let right=0;const feedback=check.questions.map((q,i)=>{const ans=d.answers[i];if(!Array.isArray(ans)||!ans.length||ans.some(x=>!Number.isInteger(x)||x<0||x>=q.options.length)||new Set(ans).size!==ans.length||(q.type!=="multiple"&&ans.length!==1))bad("Invalid answer.");const correct=JSON.stringify([...ans].sort((a,b)=>a-b))===JSON.stringify(q.correct);if(correct)right++;return {correct,feedback:correct?q.feedback:"Review the lesson and try again."}});const score=Math.floor(right/check.questions.length*100),passed=score>=check.passing,attempts=(prior.data()?.attempts||0)+1;const result={score,passed,attempts,feedback};tx.set(resultRef,{...result,updatedAt:stamp()});return result})});
+exports.submitKnowledgeCheck=onCall(options,async req=>{const uid=await verifiedUid(req),d=req.data||{},ref=db.doc("trainingAssignments/"+id(d.assignment)),idx=whole(d.module,0,19);return db.runTransaction(async tx=>{const member=await tx.get(db.doc("members/"+uid)),a=await tx.get(ref),keys=await tx.get(ref.collection("private").doc("checks")),resultRef=ref.collection("checkResults").doc(String(idx)),prior=await tx.get(resultRef);if(!["active","onboarding"].includes(member.data()?.status)||a.data()?.learner!==uid||a.data()?.status!=="assigned")throw new HttpsError("permission-denied","Assignment unavailable.");const check=keys.data()?.checks?.[idx];if(!check?.questions?.length)bad("No knowledge check.");if(prior.data()?.passed)return prior.data();if(!Array.isArray(d.answers)||d.answers.length!==check.questions.length)bad("Answer every question.");let right=0;const feedback=check.questions.map((q,i)=>{const ans=d.answers[i];if(!Array.isArray(ans)||!ans.length||ans.some(x=>!Number.isInteger(x)||x<0||x>=q.options.length)||new Set(ans).size!==ans.length||(q.type!=="multiple"&&ans.length!==1))bad("Invalid answer.");const correct=JSON.stringify([...ans].sort((a,b)=>a-b))===JSON.stringify(q.correct);if(correct)right++;return {correct,feedback:correct?q.feedback:"Review the lesson and try again."}});const score=Math.floor(right/check.questions.length*100),passed=score>=check.passing,attempts=(prior.data()?.attempts||0)+1;const result={score,passed,attempts,feedback};tx.set(resultRef,{...result,updatedAt:stamp()});return result})});
 exports.importAcademyCourses=onCall({...options,timeoutSeconds:120},async req=>{const actor=await academyActor(req),d=req.data||{};if(!Array.isArray(d.courses)||!d.courses.length||d.courses.length>20)bad("Import 1–20 courses per batch.");const values=d.courses.map(c=>curriculum({...c,status:d.publish===true?"published":"draft"}));if(new Set(values.map(c=>c.code.toLowerCase())).size!==values.length)bad("Duplicate course codes in batch.");if(Buffer.byteLength(JSON.stringify(values))>2000000)bad("Batch exceeds 2 MB.");const batch=db.batch();for(const v of values){const ref=db.collection("academyCourses").doc();batch.create(ref,{...v,revision:1,updatedBy:actor});batch.create(db.collection("audit").doc(),{actorUid:actor,targetUid:ref.id,action:"academy.course.import",at:stamp(),source:"trusted-callable"})}await batch.commit();return {created:values.length}});
 
-exports.submitAcademyFinal=onCall(options,async req=>{if(!req.auth?.token.email_verified)throw new HttpsError("unauthenticated","Verify email.");const uid=req.auth.uid,d=req.data||{},ref=db.doc("trainingAssignments/"+id(d.assignment));await db.runTransaction(async tx=>{const p=await tx.get(db.doc("members/"+uid)),a=await tx.get(ref),keys=await tx.get(ref.collection("private").doc("checks")),submission=await tx.get(ref.collection("submission").doc(uid));if(!["active","onboarding"].includes(p.data()?.status)||a.data()?.learner!==uid||a.data()?.status!=="assigned")throw new HttpsError("permission-denied","Assignment unavailable.");if(submission.exists)bad("Assessment already submitted.");const checks=keys.data()?.checks||[];for(let i=0;i<checks.length;i++){if(checks[i]?.required){const result=await tx.get(ref.collection("checkResults").doc(String(i)));if(!result.data()?.passed)bad("Pass required knowledge checks before submitting the final assessment.")}}if(!Array.isArray(d.answers)||d.answers.length!==(a.data().questions||[]).length||d.answers.some(x=>typeof x!=="string"||!x.trim()||x.length>800))bad("Complete all final assessment answers.");const answers=JSON.stringify(d.answers);if(answers.length>24000)bad("Answers too long.");tx.create(ref.collection("submission").doc(uid),{answers,at:stamp()})});return {ok:true}});
+exports.submitAcademyFinal=onCall(options,async req=>{const uid=await verifiedUid(req),d=req.data||{},ref=db.doc("trainingAssignments/"+id(d.assignment));await db.runTransaction(async tx=>{const p=await tx.get(db.doc("members/"+uid)),a=await tx.get(ref),keys=await tx.get(ref.collection("private").doc("checks")),submission=await tx.get(ref.collection("submission").doc(uid));if(!["active","onboarding"].includes(p.data()?.status)||a.data()?.learner!==uid||a.data()?.status!=="assigned")throw new HttpsError("permission-denied","Assignment unavailable.");if(submission.exists)bad("Assessment already submitted.");const checks=keys.data()?.checks||[];for(let i=0;i<checks.length;i++){if(checks[i]?.required){const result=await tx.get(ref.collection("checkResults").doc(String(i)));if(!result.data()?.passed)bad("Pass required knowledge checks before submitting the final assessment.")}}if(!Array.isArray(d.answers)||d.answers.length!==(a.data().questions||[]).length||d.answers.some(x=>typeof x!=="string"||!x.trim()||x.length>800))bad("Complete all final assessment answers.");const answers=JSON.stringify(d.answers);if(answers.length>24000)bad("Answers too long.");tx.create(ref.collection("submission").doc(uid),{answers,at:stamp()})});return {ok:true}});
 
 /* A failed attempt has at most one direct successor; subsequent failures may be retried again. */
 exports.reassignFailedAcademy=onCall(options,async req=>{
@@ -302,4 +379,5 @@ exports.deleteAcademyAssignment=onCall(options,async req=>{
   return {ok:true,alreadyDeleted:false};
  });
 });
+
 
